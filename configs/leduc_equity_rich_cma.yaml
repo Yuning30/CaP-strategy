@@ -1,0 +1,7 @@
+# Keys mirror scripts/run_tune.py flags; flags given on the command line win.
+game: leduc
+program: equity_rich
+tuner: cma
+budget: 1000
+seed: 0
+out: results/
