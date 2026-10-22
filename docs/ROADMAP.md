@@ -2,7 +2,7 @@
 
 Work through the tasks **in order**; each ends with a checkable "Done when". Status as of
 2026-10-22: Phases 0–2 are built (exact evaluator, tuners, LLM generation/audit, outer
-loop with leak reports, `scripts/run_experiment.py`). See CLAUDE.md for the architecture.
+loop with leak reports, `scripts/run_experiment.py`). See AGENTS.md for the architecture.
 
 Rules that apply to every task:
 - **Money.** Paid runs need `--dry-run` first, then `--yes`, and always `max_cost_usd` in the
