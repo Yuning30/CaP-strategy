@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Research code: an LLM writes an interpretable strategy *program* for a two-player zero-sum imperfect-information game; CMA-ES tunes the program's numbers θ (declared in `PARAMS`) to minimize **exact** exploitability computed with OpenSpiel. Headline quantities: parameter gap = Expl(θ_LLM) − Expl(θ*), structure gap = Expl(θ*). Phase 2 adds an outer loop where the LLM revises program structure from best-response "leak" feedback. Exploitability is reported raw (game payoff units per hand) and normalized by the uniform-random policy's value.
 
+**Work plan:** `docs/ROADMAP.md` lists the next tasks in order, each with a "Done when"; log experiment results in `docs/EXPERIMENTS.md`.
+
 ## Commands
 
 ```bash

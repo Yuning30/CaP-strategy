@@ -1,0 +1,18 @@
+# Longer outer-loop run, Claude Haiku 5.5 on Leduc: 8 starting programs, 5 rounds, no early stopping.
+#   uv run python scripts/run_experiment.py --config configs/exp_haiku_leduc_r5.yaml --dry-run
+#   uv run python scripts/run_experiment.py --config configs/exp_haiku_leduc_r5.yaml --yes
+# Starts are E1's 8 cached Haiku programs (sample_000..007), so they cost nothing; s0/s1's
+# first two rounds match the pilot and come from the cache.
+client: {client: anthropic, model: claude-haiku-5-5, effort: high, max_cost_usd: 1.25}
+games: [leduc]
+n_starts: 8
+rounds: 5
+arms: [full, tune_score, best_of_n]
+patience: 5               # = rounds: never stop early, so the whole curve is visible
+tuner: cma
+budget: 3000
+seeds: 2
+workers: 8
+llm_workers: 4
+start_programs_dir: /Users/yuningwang/CaP-strategy/results/generated/anthropic-claude-haiku-5-5/leduc
+out: results/exp_haiku_leduc_r5
