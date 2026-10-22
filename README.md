@@ -39,6 +39,17 @@ Every tunable number lives in `PARAMS`; the policy is memoryless and must not
 sample randomly. `load_program(path, game)` validates a file and raises
 `ProgramError` with a readable message when it breaks the rules.
 
+The evaluator repairs malformed outputs (illegal names, `None`, ...) instead of
+crashing; `capstrat.eval.diagnose` lists every repaired infostate and why.
+`capstrat.gen.audit_program` checks a program against the contract at its init
+θ and at random θ inside the bounds: it is *valid* if it never raises and
+needs repair at ≤ 5% of infostates, and *compliant* if it is also free of
+non-integer numbers outside `PARAMS` and of unused `PARAMS`. Generation feeds
+only contract violations back to the LLM; strategy-quality signals
+(ignoring private information, parameters with no effect) are recorded as
+metrics. Tuning penalizes θ that need repair at more than 5% of infostates
+(`--max-repair-frac`).
+
 ## Tuning one program
 
 ```bash

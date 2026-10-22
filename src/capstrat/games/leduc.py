@@ -55,7 +55,15 @@ OBSERVATION (obs is a SimpleNamespace describing the player to move):
 - obs.legal_actions: list[str], the subset of ["fold", "call" or "check",
   "raise"] that is legal now.
 
-ACTIONS: "fold", "check", "call", "raise" (see legal_actions for which apply).
+ACTIONS and when each name is legal:
+- Not facing a raise (obs.facing_bet is False): exactly "check" and
+  "raise". "call" and "fold" are NOT legal here: with nothing to call, the
+  passive action is named "check".
+- Facing a raise (obs.facing_bet is True): "fold", "call" and "raise"; but
+  once 2 raises have been made this round (obs.raises_this_round == 2),
+  only "fold" and "call". "check" is NOT legal when facing a raise.
+obs.legal_actions always lists exactly the legal names for the current
+decision; any other name is illegal.
 
 POLICY CONTRACT: policy(obs, theta) returns either a dict mapping legal action
 names to probabilities, e.g. {"raise": 0.6, "call": 0.4}, or a single legal
@@ -83,6 +91,10 @@ class LeducAdapter(GameAdapter):
     name = "leduc"
     openspiel_name = "leduc_poker"
     rules_text = RULES_TEXT
+    # `paired` is derived from the private card, so it counts as private:
+    # otherwise a program that reads only `paired` would look card-blind.
+    private_fields = ("private_card", "private_rank", "paired")
+    feedback_fields = ("round", "private_card", "public_card", "facing_bet", "raises_this_round")
 
     def action_names(self, state: pyspiel.State) -> dict[int, str]:
         money = state.money()

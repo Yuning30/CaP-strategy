@@ -1,0 +1,9 @@
+# Small E1 smoke test with a local model: uv run python scripts/run_e1.py --config configs/e1_ollama_smoke.yaml
+# Needs `ollama serve` running and `ollama pull qwen2.5-coder:7b`.
+client: {client: ollama, model: "qwen2.5-coder:7b"}
+games: [leduc]
+n_samples: 4
+tuner: cma
+budget: 1000
+seeds: 2
+workers: 2              # Ollama serves one request at a time; extra threads just queue

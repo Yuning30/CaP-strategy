@@ -24,14 +24,19 @@ import yaml
 
 from capstrat.analysis.gaps import compute_gaps
 from capstrat.eval import evaluate, uniform_exploitability
-from capstrat.games import get_adapter
+from capstrat.games import GAMES, get_adapter
 from capstrat.program import load_program
 from capstrat.tune import get_tuner, run_tuner
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAMS_DIR = ROOT / "programs"
 
-DEFAULTS = {"tuner": "cma", "budget": 1000, "seed": 0, "out": "results/"}
+#: Tuning treats θ whose outputs need repair at more than this fraction of
+#: infostates as invalid (penalty value), so the tuner cannot exploit the
+#: evaluator's repairs. Matches the audit's validity threshold.
+DEFAULT_MAX_REPAIR_FRAC = 0.05
+
+DEFAULTS = {"tuner": "cma", "budget": 1000, "seed": 0, "out": "results/", "max_repair_frac": DEFAULT_MAX_REPAIR_FRAC}
 # Tuner options exposed as flags; each is passed on only when set.
 TUNER_OPTS = {"sigma0": float, "popsize": int, "elite_frac": float, "smoothing": float, "noise0": float}
 
@@ -65,8 +70,19 @@ def check_tuner_kwargs(tuner: str, kwargs: dict) -> None:
         raise ValueError(f"tuner {tuner!r} does not accept {bad}")
 
 
-def run_one(game: str, program: str, tuner: str, budget: int, seed: int, tuner_kwargs: dict | None = None) -> dict:
-    """Tune one program; return a JSON-friendly summary plus the full history."""
+def run_one(
+    game: str,
+    program: str,
+    tuner: str,
+    budget: int,
+    seed: int,
+    tuner_kwargs: dict | None = None,
+    max_repair_frac: float | None = DEFAULT_MAX_REPAIR_FRAC,
+) -> dict:
+    """Tune one program; return a JSON-friendly summary plus the full history.
+
+    `max_repair_frac` is passed to evaluate in the objective (None disables it).
+    """
     tuner_kwargs = dict(tuner_kwargs or {})
     check_tuner_kwargs(tuner, tuner_kwargs)
     adapter = get_adapter(game)
@@ -76,7 +92,7 @@ def run_one(game: str, program: str, tuner: str, budget: int, seed: int, tuner_k
     theta0 = prog.init_theta()
 
     def objective(theta: dict[str, float]) -> float:
-        return evaluate(adapter, prog, theta).exploitability
+        return evaluate(adapter, prog, theta, max_repair_frac=max_repair_frac).exploitability
 
     start = time.perf_counter()
     result = run_tuner(tuner, objective, prog.params, budget, seed, x0=theta0, **tuner_kwargs)
@@ -85,6 +101,7 @@ def run_one(game: str, program: str, tuner: str, budget: int, seed: int, tuner_k
     # Tuners evaluate x0 first, so history[0] is Expl(theta_init) at no extra cost.
     expl_init = result.history[0]["value"]
     gaps = compute_gaps(expl_init, result.best_value)
+    # Without the limit, so the tuned θ's repair fraction is always measured.
     tuned = evaluate(adapter, prog, result.best_theta)
     return {
         "game": game,
@@ -105,6 +122,8 @@ def run_one(game: str, program: str, tuner: str, budget: int, seed: int, tuner_k
         "parameter_gap_frac": gaps.parameter_gap_frac,
         "tuned_valid": tuned.valid,
         "tuned_n_repaired": tuned.n_repaired,
+        "tuned_repair_frac": tuned.repair_frac,
+        "max_repair_frac": max_repair_frac,
         "n_evals": result.n_evals,
         "wall_time_s": wall,
         "theta_init": theta0,
@@ -174,8 +193,12 @@ def print_summary(s: dict) -> None:
     print(f"  Expl(theta*)     : {s['expl_tuned']:.6g}  (normalized {s['expl_tuned_normalized']:.4g})")
     print(f"  parameter gap    : {s['parameter_gap']:.6g}  ({100 * s['parameter_gap_frac']:.1f}% of init)")
     print(f"  structure gap    : {s['structure_gap']:.6g}")
-    print(f"  n_evals {s['n_evals']}, wall time {s['wall_time_s']:.1f}s")
+    print(f"  n_evals {s['n_evals']}, wall time {s['wall_time_s']:.1f}s, tuned repair_frac {s['tuned_repair_frac']:.4f}")
     print(f"  theta* : {theta}")
+
+
+def _repair_frac_arg(text: str) -> float | None:
+    return None if text.lower() in ("none", "off") else float(text)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -186,12 +209,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", help="YAML file whose keys mirror these flags")
-    p.add_argument("--game", choices=["kuhn", "leduc"])
+    p.add_argument("--game", choices=GAMES)
     p.add_argument("--program", help="path, or name under programs/<game>/")
     p.add_argument("--tuner", choices=["cma", "cem", "random"])
     p.add_argument("--budget", type=int)
     p.add_argument("--seed", type=int)
     p.add_argument("--out", help="root directory for run folders")
+    p.add_argument(
+        "--max-repair-frac",
+        type=_repair_frac_arg,
+        help=f"penalize θ whose outputs need repair at more than this fraction of infostates "
+        f"(default {DEFAULT_MAX_REPAIR_FRAC}; 'none' disables)",
+    )
     for name, typ in TUNER_OPTS.items():
         p.add_argument("--" + name.replace("_", "-"), dest=name, type=typ, default=None)
     p.set_defaults(**DEFAULTS)
@@ -214,7 +243,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     tuner_kwargs = {k: getattr(args, k) for k in TUNER_OPTS if getattr(args, k) is not None}
     try:
-        summary = run_one(args.game, args.program, args.tuner, args.budget, args.seed, tuner_kwargs)
+        summary = run_one(
+            args.game, args.program, args.tuner, args.budget, args.seed, tuner_kwargs, args.max_repair_frac
+        )
     except (ValueError, FileNotFoundError) as e:  # bad flags or a program that fails to load
         print(f"error: {e}", file=sys.stderr)
         return 2

@@ -1,0 +1,9 @@
+# Paid smoke test, Claude Haiku 5.5: uv run python scripts/run_e1.py --config configs/e1_haiku_smoke.yaml
+# Expected cost ~$0.03; max_cost_usd is a hard cap on new (uncached) calls.
+client: {client: anthropic, model: claude-haiku-5-5, effort: high, max_cost_usd: 0.25}
+games: [leduc]
+n_samples: 8
+tuner: cma
+budget: 1000
+seeds: 2
+workers: 4

@@ -22,6 +22,14 @@ class GameAdapter(ABC):
     openspiel_name: str
     #: Rules, observation fields and action names, written for an LLM.
     rules_text: str
+    #: Obs fields that carry the player's private information. The audit
+    #: groups infostates that agree on every other field to test whether a
+    #: program ignores its private information; () skips that check.
+    private_fields: tuple[str, ...] = ()
+    #: Obs fields shown (with legal_actions) when contract-violation feedback
+    #: describes a decision to the LLM; enough to recognize the situation.
+    #: None shows every field.
+    feedback_fields: tuple[str, ...] | None = None
 
     def load(self) -> pyspiel.Game:
         return pyspiel.load_game(self.openspiel_name)

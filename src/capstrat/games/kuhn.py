@@ -38,7 +38,13 @@ OBSERVATION (obs is a SimpleNamespace describing the player to move):
 - obs.legal_actions: list[str], ["check", "bet"] when not facing a bet,
   otherwise ["fold", "call"].
 
-ACTIONS: "check", "bet" (not facing a bet) or "fold", "call" (facing a bet).
+ACTIONS and when each name is legal:
+- Not facing a bet (obs.facing_bet is False): exactly "check" and "bet".
+  "fold" and "call" are NOT legal here.
+- Facing a bet (obs.facing_bet is True): exactly "fold" and "call".
+  "check" and "bet" are NOT legal here.
+obs.legal_actions always lists exactly the legal names for the current
+decision; any other name is illegal.
 
 POLICY CONTRACT: policy(obs, theta) returns either a dict mapping legal action
 names to probabilities, e.g. {"bet": 0.3, "check": 0.7}, or a single legal
@@ -57,6 +63,8 @@ class KuhnAdapter(GameAdapter):
     name = "kuhn"
     openspiel_name = "kuhn_poker"
     rules_text = RULES_TEXT
+    private_fields = ("card", "card_rank")
+    feedback_fields = ("card", "position", "facing_bet")
 
     def _betting(self, state: pyspiel.State) -> list[int]:
         return state.history()[2:]  # skip the two private deals

@@ -1,0 +1,9 @@
+# Experiment E1 (gap study): uv run python scripts/run_e1.py --config configs/e1_example.yaml
+# The client section is passed to capstrat.llm.make_client; set a real model id.
+client: {client: openrouter, model: <placeholder>}
+games: [leduc]          # GO/NO-GO needs >= 2 non-Kuhn games, e.g. [leduc, liars_dice, goofspiel]
+n_samples: 20           # programs per game
+tuner: cma
+budget: 3000            # evaluations per tuning run; 1000 under-tunes ~15-param Leduc programs (results/budget_check.md)
+seeds: 5                # tuning runs per program; theta* is the best over seeds
+workers: 8              # LLM threads during generation, tuning processes afterwards

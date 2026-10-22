@@ -1,0 +1,11 @@
+# Leduc smoke test, Claude opus 5.5, larger tuning budget (~30-param programs need >1000 evals).
+# uv run python scripts/run_e1.py --config configs/e1_opus_b5000.yaml
+# max_cost_usd caps new (uncached) LLM calls; cached generations are free.
+client: {client: anthropic, model: claude-opus-5-5, effort: high, max_cost_usd: 1.00}
+games: [leduc]
+n_samples: 4
+tuner: cma
+budget: 5000
+seeds: 3
+workers: 8
+out: results/e1_b5000
