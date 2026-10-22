@@ -32,6 +32,15 @@ Rules that apply to every task:
 4. Local model server on the GPU (vLLM preferred for batched throughput; Ollama is fine for
    a quick start, with `OLLAMA_CONTEXT_LENGTH` ≥ 32768). Smoke test with
    `configs/e1_*` pointed at it, 2 programs.
+5. Choose local models for one A100 80 GB (candidates as of 2026-10; confirm memory and
+   vLLM support on the actual GPU before committing to one):
+   - **strong:** `gpt-oss-120b` (117B total / 5.1B active MoE, MXFP4; the model card says it
+     fits "a single 80GB GPU (like NVIDIA H100 or AMD MI300X)" — the A100 lacks native
+     MXFP4, so check that vLLM runs it within 80 GB); fallback **Qwen 3.6 35B** or
+     **Qwen3-Coder 30B**;
+   - **small:** a ~9B model, e.g. **Qwen 3.5 9B**;
+   - extra families if needed: Gemma 4 (26B/31B), Devstral Small 2 (24B).
+   Record the exact model id, quantization and server version in every result.
 
 **Done when:** tests pass on the server; a 2-program E1 smoke run works with Haiku and
 with the local model.
@@ -110,7 +119,8 @@ describes the frozen algorithm (v1) and the config that runs it.
    Sonnet/Opus subset.
 2. **E3** full ablation (tuning on/off × leak report vs score only, plus best-of-n and the
    population arm if adopted) with ≥ 16 starts per game.
-3. **E4** model strength: one small and one large local model + Haiku (+ Opus subset).
+3. **E4** model strength: the small and strong local models chosen in Task 0.5 + Haiku
+   (+ Opus subset). Serve local models with vLLM so `llm_workers` requests run concurrently.
 4. **Convergence figure:** best-so-far exploitability per round, per method, with CFR+
    reference lines at 10/30/100 iterations.
 
