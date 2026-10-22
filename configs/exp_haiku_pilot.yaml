@@ -1,0 +1,19 @@
+# Small paid pilot of the outer loop with Claude haiku 5.5 on Leduc.
+#   uv run python scripts/run_experiment.py --config configs/exp_haiku_pilot.yaml --dry-run
+#   uv run python scripts/run_experiment.py --config configs/exp_haiku_pilot.yaml --yes
+# Starts are E1's cached Haiku programs (sample_000, sample_001), read from the main
+# checkout and copied into the run dir, so they cost nothing. New calls: up to
+# 2 starts x 2 rounds x (full, tune_score) revisions + 4 best_of_n samples.
+client: {client: anthropic, model: claude-haiku-5-5, effort: high, max_cost_usd: 0.10}
+games: [leduc]
+n_starts: 2
+rounds: 2
+arms: [full, tune_score, best_of_n]
+patience: 3
+tuner: cma
+budget: 3000
+seeds: 2
+workers: 8
+llm_workers: 4
+start_programs_dir: /Users/yuningwang/CaP-strategy/results/generated/anthropic-claude-haiku-5-5/leduc
+out: results/exp_haiku_pilot

@@ -17,7 +17,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from capstrat.llm.base import LLMClient, LLMError, LLMResponse, Message
+from capstrat.llm.base import LLMClient, LLMError, LLMResponse, Message, SpendCapError
 
 
 def _message_dict(m: Message | dict) -> dict:
@@ -61,6 +61,10 @@ class CachedClient(LLMClient):
         blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
+    def is_cached(self, system: str, messages: list[Message], max_tokens: int, sample_index: int) -> bool:
+        """Whether this exact request would be served from the cache (used for cost previews)."""
+        return self._path(self.cache_key(system, messages, max_tokens, sample_index)).exists()
+
     def _path(self, key: str) -> Path:
         return self.cache_dir / f"{key}.json"
 
@@ -73,10 +77,19 @@ class CachedClient(LLMClient):
         if response is None:
             with self._spend_lock:
                 if self.max_cost_usd is not None and self.spent_usd >= self.max_cost_usd:
-                    raise LLMError(
+                    raise SpendCapError(
                         f"spend cap reached: ${self.spent_usd:.4f} of ${self.max_cost_usd:.2f}; no further paid calls"
                     )
-            response = self.inner.generate(system, messages, max_tokens=max_tokens)
+            try:
+                response = self.inner.generate(system, messages, max_tokens=max_tokens)
+            except LLMError as e:
+                # A failed call can still be billed; count it and log it, but
+                # never cache it, so a rerun asks again.
+                if e.response is not None:
+                    with self._spend_lock:
+                        self.spent_usd += e.response.cost_usd or 0.0
+                    self._log(e.response, key, error=str(e))
+                raise
             with self._spend_lock:
                 self.spent_usd += response.cost_usd or 0.0
             self._store(path, response)
@@ -106,7 +119,7 @@ class CachedClient(LLMClient):
             Path(tmp).unlink(missing_ok=True)
             raise
 
-    def _log(self, response: LLMResponse, key: str) -> None:
+    def _log(self, response: LLMResponse, key: str, error: str | None = None) -> None:
         if self.log_path is None:
             return
         # Metadata only: never prompt or response text, never credentials.
@@ -122,6 +135,8 @@ class CachedClient(LLMClient):
             "stop_reason": response.stop_reason,
             "key": key,
         }
+        if error is not None:
+            line["error"] = error
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a") as f:
             f.write(json.dumps(line) + "\n")

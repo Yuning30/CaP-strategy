@@ -1,0 +1,18 @@
+# Phase 2 / E3 on Leduc with Claude haiku 5.5: 8 starts x 5 rounds x all arms.
+#   uv run python scripts/run_experiment.py --config configs/exp_haiku_leduc.yaml --dry-run
+#   uv run python scripts/run_experiment.py --config configs/exp_haiku_leduc.yaml --yes
+# Starts are the cached E1 generations (sample indices 0..7 of the E1 prompt), so
+# they cost nothing if cache_dir holds them; point cache_dir at the cache that
+# produced results/generated/anthropic-claude-haiku-5-5/ to reuse them.
+client: {client: anthropic, model: claude-haiku-5-5, effort: high, max_cost_usd: 3.0}
+games: [leduc]
+n_starts: 8
+rounds: 5
+arms: [full, tune_score, leaks_notune, score_notune, best_of_n]
+patience: 3
+tuner: cma
+budget: 5000
+seeds: 3
+workers: 8
+llm_workers: 4
+out: results/exp_e3

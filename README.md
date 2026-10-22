@@ -75,17 +75,66 @@ uv run python scripts/phase0_report.py --quick   # smoke test
 Tunes every program with cma, compares cma / cem / random on each game's
 richest non-full program, and writes `results/phase0_report.md` and `.json`.
 
+## Phase 2: the outer loop
+
+After tuning, the remaining exploitability is structural. The outer loop asks
+the LLM to revise the program's structure, re-tunes, and keeps a revision only
+if it lowers exploitability:
+
+```bash
+uv run python scripts/run_experiment.py --config configs/exp_fake.yaml            # no network
+uv run python scripts/run_experiment.py --config configs/exp_haiku_leduc.yaml --dry-run
+uv run python scripts/run_experiment.py --config configs/exp_haiku_leduc.yaml --yes
+uv run python scripts/check_leaks.py                                               # leak-report exit check
+```
+
+- `capstrat.eval.leaks.leak_report(adapter, program, theta)`: fixes the
+  opponent to a best response in each seat and reports the decisions that
+  lose the most, ranked by how much changing only that decision gains after
+  the opponent re-adapts. `.to_text()` is what the LLM sees.
+- `capstrat.gen.revise`: the revision prompt (rules, contract, the program
+  with its evaluated θ as PARAMS init, its exploitability, the feedback) with
+  the same contract-only retries as generation.
+- `capstrat.loop.run_outer`: one arm for one start program. Arms: `full`
+  (tune + leaks), `tune_score`, `leaks_notune`, `score_notune`, and
+  `best_of_n` (independent E1 samples, no feedback).
+- `scripts/run_experiment.py`: starts (generated or `start_programs_dir`),
+  round 0 exactly as E1 (`rounds: 0` is E1), then every (start, arm) chain;
+  writes `report.md`, `report.json` and a plot per game with CFR+ reference
+  lines. It prints the worst-case uncached calls and cost before any LLM call
+  and refuses a paid client without `--yes`; `max_cost_usd` caps spending and
+  a capped run still writes its report.
+
+### Local models (Ollama)
+
+Ollama runs every model with the server's context window, not the model's:
+`OLLAMA_CONTEXT_LENGTH` (4096 by default in many versions), and it silently
+drops the start of a prompt that does not fit. A revision prompt (rules,
+program, leak report) is ~5-8K tokens and a program needs a few thousand more,
+so start the server with a larger window:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve      # 16384 is the practical minimum
+```
+
+The Ollama client checks the loaded model's window (`/api/ps`) and warns when
+prompt + 4000 output tokens would not fit, or when a reply used the whole
+window (a sign of truncation); `strict_context: true` in the client config
+makes that an error instead.
+
 ## Layout
 
 ```
 src/capstrat/
   games/      game adapters: readable obs + action names, rules_text for the LLM
   program/    the program contract and the validating loader
-  eval/       exact exploitability (evaluate), CFR+ baseline, uniform baseline
-  tune/       tuners (cma, cem, random) behind run_tuner
+  eval/       exact exploitability (evaluate), leak reports, CFR+ references, uniform baseline
+  tune/       tuners (cma, cem, random) behind run_tuner; runner.run_one tunes one file
   analysis/   parameter / structure gap decomposition
+  gen/        LLM generation, contract audit, revision prompts
+  loop/       the Phase 2 outer loop and its arms
 programs/     hand-written Phase 0 programs (kuhn/, leduc/)
-scripts/      run_tune.py (one run), phase0_report.py (all runs)
+scripts/      run_tune.py (one run), phase0_report.py, run_e1.py, run_experiment.py, check_leaks.py
 configs/      example run configs
 tests/        unit tests and the Phase 0 exit criteria (test_phase0_exit.py)
 results/      run outputs (git-ignored)

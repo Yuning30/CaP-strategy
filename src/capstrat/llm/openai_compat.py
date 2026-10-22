@@ -13,7 +13,10 @@ https://openrouter.ai/docs/api-reference/chat-completion):
 
 from __future__ import annotations
 
+import json
 import os
+import urllib.request
+import warnings
 from typing import Any
 
 import openai
@@ -24,6 +27,10 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_KEY_ENV = "OPENROUTER_API_KEY"
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 OLLAMA_KEY_ENV = "OLLAMA_API_KEY"  # Ollama ignores the key; a dummy is used if unset
+#: Output room a strategy program needs (tokens); the context guard checks that
+#: the prompt leaves at least this much of the server's context window.
+OLLAMA_MIN_OUTPUT_TOKENS = 4_000
+_CHARS_PER_TOKEN = 3.0  # conservative (code and rules text run ~3.5-4 chars/token)
 
 
 class OpenAICompatClient(LLMClient):
@@ -39,8 +46,14 @@ class OpenAICompatClient(LLMClient):
         kind: str = "openai_compat",
         default_api_key: str | None = None,
         client: Any | None = None,
+        strict_context: bool = False,
     ):
         self.model = model
+        # Ollama only: fail (instead of warn) when the server's context window
+        # cannot hold the prompt plus a program (see _check_context).
+        self.strict_context = strict_context
+        self._context_length: int | None = None
+        self._warned: set[str] = set()
         self.base_url = base_url
         self.api_key_env = api_key_env
         self.provider_order = list(provider_order) if provider_order else None
@@ -131,8 +144,62 @@ class OpenAICompatClient(LLMClient):
             kwargs["extra_body"] = extras
         return kwargs
 
+    # ---------------------------------------------------------------- Ollama context guard
+    #
+    # Ollama serves every model with the server's context window
+    # (OLLAMA_CONTEXT_LENGTH, 4096 by default in many versions) regardless of
+    # what the model supports, and silently drops the start of prompts that do
+    # not fit. A truncated revision prompt loses the rules and the program, so
+    # the client checks the loaded model's window via /api/ps.
+
+    def _fetch_ps(self) -> dict | None:
+        root = self.base_url.rstrip("/").removesuffix("/v1")
+        try:
+            with urllib.request.urlopen(f"{root}/api/ps", timeout=5) as r:
+                return json.loads(r.read().decode())
+        except Exception:  # the guard must never break generation
+            return None
+
+    def server_context_length(self) -> int | None:
+        """Context window the Ollama server runs this model with, if it is loaded (cached once known)."""
+        if self._context_length is None:
+            ps = self._fetch_ps() or {}
+            for m in ps.get("models", []):
+                if self.model in (m.get("name"), m.get("model")) and m.get("context_length"):
+                    self._context_length = int(m["context_length"])
+        return self._context_length
+
+    def _context_problem(self, message: str) -> None:
+        if self.strict_context:
+            raise LLMError(f"{self.name}: {message}")
+        if message not in self._warned:
+            self._warned.add(message)
+            warnings.warn(f"{self.name}: {message}", RuntimeWarning, stacklevel=3)
+
+    def _check_context(self, system: str, messages: list[Message], used_tokens: int | None = None) -> None:
+        ctx = self.server_context_length()
+        if ctx is None:
+            return
+        hint = "restart the server with a larger OLLAMA_CONTEXT_LENGTH (e.g. 32768)"
+        if used_tokens is not None:
+            if used_tokens >= ctx - 16:
+                self._context_problem(
+                    f"prompt + reply used {used_tokens} tokens, the server's whole context window ({ctx}); "
+                    f"the prompt was probably truncated; {hint}"
+                )
+            return
+        chars = len(system) + sum(len(m.content) for m in messages)
+        need = int(chars / _CHARS_PER_TOKEN) + OLLAMA_MIN_OUTPUT_TOKENS
+        if need > ctx:
+            self._context_problem(
+                f"the prompt (~{int(chars / _CHARS_PER_TOKEN)} tokens) plus {OLLAMA_MIN_OUTPUT_TOKENS} tokens for the "
+                f"program exceeds the server's context window ({ctx}); Ollama would silently truncate it; {hint}"
+            )
+
     def generate(self, system: str, messages: list[Message], *, max_tokens: int = 16000) -> LLMResponse:
         kwargs = self.request_kwargs(system, messages, max_tokens)
+        if self.kind == "ollama":
+            self._check_context(system, messages)
         try:
             completion = self._sdk().chat.completions.create(**kwargs)
         except openai.AuthenticationError as e:
@@ -151,7 +218,10 @@ class OpenAICompatClient(LLMClient):
             raise LLMError(f"{self.name}: connection error at {self.base_url} after SDK retries") from e
         except openai.OpenAIError as e:
             raise LLMError(f"{self.name}: {e.__class__.__name__}: {e}") from e
-        return self._to_response(completion)
+        response = self._to_response(completion)
+        if self.kind == "ollama":  # the model is loaded now, so the window is known
+            self._check_context(system, messages, response.input_tokens + response.output_tokens)
+        return response
 
     def _to_response(self, completion: Any) -> LLMResponse:
         # OpenRouter can report upstream failures inside a 200 body.
@@ -163,12 +233,9 @@ class OpenAICompatClient(LLMClient):
             raise LLMError(f"{self.name}: response had no choices")
         choice = choices[0]
         text = (choice.message.content if choice.message is not None else None) or ""
-        if not text.strip():
-            raise LLMError(f"{self.name}: empty content (finish_reason={choice.finish_reason})")
-
         usage = getattr(completion, "usage", None)
         cost = _extra(usage, "cost") if usage is not None else None
-        return LLMResponse(
+        response = LLMResponse(
             text=text,
             model=getattr(completion, "model", None) or self.model,
             provider=self._serving_provider(completion) or self.kind,
@@ -178,6 +245,9 @@ class OpenAICompatClient(LLMClient):
             stop_reason=choice.finish_reason,
             raw={"id": getattr(completion, "id", None)},
         )
+        if not text.strip():  # billed anyway (e.g. reasoning used up max_tokens)
+            raise LLMError(f"{self.name}: empty content (finish_reason={choice.finish_reason})", response)
+        return response
 
     def _serving_provider(self, completion: Any) -> str | None:
         if not self.is_openrouter:

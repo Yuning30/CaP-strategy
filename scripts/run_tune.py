@@ -4,52 +4,36 @@
     uv run python scripts/run_tune.py --config configs/kuhn_equilibrium_cma.yaml --seed 3
 
 Writes results/<timestamp>_<game>_<program>_<tuner>_s<seed>/ with config.yaml,
-history.jsonl, summary.json and convergence.png. `run_one` is also imported by
-phase0_report.py, so the report and the CLI compute gaps the same way.
+history.jsonl, summary.json and convergence.png. `run_one` (capstrat.tune.runner)
+is shared with phase0_report.py, run_e1.py and the outer loop, so they all
+compute gaps the same way.
 """
 
 from __future__ import annotations
 
 import argparse
-import inspect
 import json
 import math
 import subprocess
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 
 import yaml
 
-from capstrat.analysis.gaps import compute_gaps
-from capstrat.eval import evaluate, uniform_exploitability
-from capstrat.games import GAMES, get_adapter
-from capstrat.program import load_program
-from capstrat.tune import get_tuner, run_tuner
-
-ROOT = Path(__file__).resolve().parent.parent
-PROGRAMS_DIR = ROOT / "programs"
-
-#: Tuning treats θ whose outputs need repair at more than this fraction of
-#: infostates as invalid (penalty value), so the tuner cannot exploit the
-#: evaluator's repairs. Matches the audit's validity threshold.
-DEFAULT_MAX_REPAIR_FRAC = 0.05
+from capstrat.games import GAMES
+from capstrat.tune.runner import (  # noqa: F401  (re-exported for run_e1 and phase0_report)
+    DEFAULT_MAX_REPAIR_FRAC,
+    PROGRAMS_DIR,
+    ROOT,
+    check_tuner_kwargs,
+    resolve_program,
+    run_one,
+)
 
 DEFAULTS = {"tuner": "cma", "budget": 1000, "seed": 0, "out": "results/", "max_repair_frac": DEFAULT_MAX_REPAIR_FRAC}
 # Tuner options exposed as flags; each is passed on only when set.
 TUNER_OPTS = {"sigma0": float, "popsize": int, "elite_frac": float, "smoothing": float, "noise0": float}
-
-
-def resolve_program(game: str, program: str) -> Path:
-    """Accept a path, or a bare name looked up in programs/<game>/."""
-    path = Path(program)
-    if path.is_file():
-        return path
-    candidate = PROGRAMS_DIR / game / (program if program.endswith(".py") else program + ".py")
-    if candidate.is_file():
-        return candidate
-    raise FileNotFoundError(f"no program {program!r} (tried {path} and {candidate})")
 
 
 def git_commit() -> str:
@@ -60,76 +44,6 @@ def git_commit() -> str:
         return out.stdout.strip() or "uncommitted"
     except (OSError, subprocess.SubprocessError):
         return "uncommitted"  # no git, or a branch with no commits yet
-
-
-def check_tuner_kwargs(tuner: str, kwargs: dict) -> None:
-    # Fail loudly instead of letting e.g. --sigma0 be silently ignored by random search.
-    accepted = set(inspect.signature(get_tuner(tuner)).parameters)
-    bad = sorted(set(kwargs) - accepted)
-    if bad:
-        raise ValueError(f"tuner {tuner!r} does not accept {bad}")
-
-
-def run_one(
-    game: str,
-    program: str,
-    tuner: str,
-    budget: int,
-    seed: int,
-    tuner_kwargs: dict | None = None,
-    max_repair_frac: float | None = DEFAULT_MAX_REPAIR_FRAC,
-) -> dict:
-    """Tune one program; return a JSON-friendly summary plus the full history.
-
-    `max_repair_frac` is passed to evaluate in the objective (None disables it).
-    """
-    tuner_kwargs = dict(tuner_kwargs or {})
-    check_tuner_kwargs(tuner, tuner_kwargs)
-    adapter = get_adapter(game)
-    path = resolve_program(game, program)
-    prog = load_program(path, game)
-    uniform = uniform_exploitability(adapter)
-    theta0 = prog.init_theta()
-
-    def objective(theta: dict[str, float]) -> float:
-        return evaluate(adapter, prog, theta, max_repair_frac=max_repair_frac).exploitability
-
-    start = time.perf_counter()
-    result = run_tuner(tuner, objective, prog.params, budget, seed, x0=theta0, **tuner_kwargs)
-    wall = time.perf_counter() - start
-
-    # Tuners evaluate x0 first, so history[0] is Expl(theta_init) at no extra cost.
-    expl_init = result.history[0]["value"]
-    gaps = compute_gaps(expl_init, result.best_value)
-    # Without the limit, so the tuned θ's repair fraction is always measured.
-    tuned = evaluate(adapter, prog, result.best_theta)
-    return {
-        "game": game,
-        "program": prog.name,
-        "program_path": str(path.resolve().relative_to(ROOT)) if path.resolve().is_relative_to(ROOT) else str(path),
-        "tuner": tuner,
-        "tuner_kwargs": tuner_kwargs,
-        "budget": budget,
-        "seed": seed,
-        "n_params": len(prog.params),
-        "uniform_exploitability": uniform,
-        "expl_init": gaps.expl_init,
-        "expl_init_normalized": gaps.expl_init / uniform,
-        "expl_tuned": gaps.expl_tuned,
-        "expl_tuned_normalized": gaps.expl_tuned / uniform,
-        "parameter_gap": gaps.parameter_gap,
-        "structure_gap": gaps.structure_gap,
-        "parameter_gap_frac": gaps.parameter_gap_frac,
-        "tuned_valid": tuned.valid,
-        "tuned_n_repaired": tuned.n_repaired,
-        "tuned_repair_frac": tuned.repair_frac,
-        "max_repair_frac": max_repair_frac,
-        "n_evals": result.n_evals,
-        "wall_time_s": wall,
-        "theta_init": theta0,
-        "theta_star": result.best_theta,
-        "history": result.history,
-    }
 
 
 def plot_convergence(history: list[dict], uniform: float, title: str, path: Path) -> None:

@@ -1,6 +1,7 @@
 # Small E1 smoke test with a local model: uv run python scripts/run_e1.py --config configs/e1_ollama_smoke.yaml
-# Needs `ollama serve` running and `ollama pull qwen2.5-coder:7b`.
-client: {client: ollama, model: "qwen2.5-coder:7b"}
+# Needs `ollama pull qwen2.5-coder:7b` and a server started as `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`
+# (the 4096 default silently truncates prompts).
+client: {client: ollama, model: "qwen2.5-coder:7b", strict_context: true}
 games: [leduc]
 n_samples: 4
 tuner: cma

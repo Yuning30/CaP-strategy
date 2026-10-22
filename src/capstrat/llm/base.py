@@ -41,4 +41,21 @@ class LLMClient(ABC):
 
 
 class LLMError(RuntimeError):
-    pass
+    """A failed completion.
+
+    `response` carries the usage of a call that reached the model and was
+    billed even though it produced nothing usable (no text, a refusal), so
+    spend caps and cost reports still count it. None when nothing was billed.
+    """
+
+    def __init__(self, message: str, response: "LLMResponse | None" = None):
+        super().__init__(message)
+        self.response = response
+
+
+class SpendCapError(LLMError):
+    """A paid call was refused because the client's spend cap is used up.
+
+    Experiments stop cleanly on it (and still write their report) instead of
+    recording it as a per-sample failure.
+    """

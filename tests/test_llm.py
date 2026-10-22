@@ -287,10 +287,39 @@ def test_ollama_preset():
     assert c.name == "ollama:qwen2.5-coder:7b"
     sdk = c._sdk()  # builds with a dummy key; no request is made
     assert str(sdk.base_url).rstrip("/") == "http://localhost:11434/v1"
+    c._fetch_ps = lambda: None  # no network: the context guard sees no loaded model
     c._client = _fake_openai(_completion(extra={"provider": "ignored"}))
     r = c.generate("s", MSGS)
     assert r.provider == "ollama" and r.cost_usd is None
     assert "extra_body" not in c._client.chat.completions.calls[0]
+
+
+def _ps(ctx):
+    return {"models": [{"name": "qwen2.5-coder:7b", "model": "qwen2.5-coder:7b", "context_length": ctx}]}
+
+
+def test_ollama_context_guard_warns_before_truncation():
+    c = OpenAICompatClient.ollama("qwen2.5-coder:7b")
+    c._fetch_ps = lambda: _ps(4096)
+    c._client = _fake_openai(_completion())
+    big = [Message("user", "x" * 30_000)]  # ~10K tokens at 3 chars/token
+    with pytest.warns(RuntimeWarning, match="OLLAMA_CONTEXT_LENGTH"):
+        c.generate("s", big)
+    assert c.server_context_length() == 4096
+
+
+def test_ollama_context_guard_strict_fails_and_large_window_passes(recwarn):
+    strict = OpenAICompatClient.ollama("qwen2.5-coder:7b", strict_context=True)
+    strict._fetch_ps = lambda: _ps(4096)
+    strict._client = _fake_openai(_completion())
+    with pytest.raises(LLMError, match="context window"):
+        strict.generate("s", [Message("user", "x" * 30_000)])
+    assert strict._client.chat.completions.calls == []  # nothing was sent
+    ok = OpenAICompatClient.ollama("qwen2.5-coder:7b")
+    ok._fetch_ps = lambda: _ps(32768)
+    ok._client = _fake_openai(_completion())
+    ok.generate("s", [Message("user", "x" * 30_000)])
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
 
 
 def test_openrouter_missing_key_raises_on_use():
@@ -464,3 +493,45 @@ def test_make_client_passes_spend_cap(tmp_path):
     assert client.max_cost_usd == 0.5
     with pytest.raises(ValueError, match="cache_dir"):
         make_client({"client": "fake", "responses": ["x"], "max_cost_usd": 0.5})
+
+
+# ------------------------------------------------- billed failures count toward spend
+
+
+def test_anthropic_no_text_error_carries_billed_usage():
+    # Haiku spent all of max_tokens thinking: no text, but 16K output tokens billed.
+    final = _final_message(
+        [_block("thinking", thinking="...")], stop_reason="max_tokens", model="claude-haiku-5-5", in_tok=6000, out_tok=16000
+    )
+    with pytest.raises(LLMError, match="no text") as info:
+        AnthropicClient("claude-haiku-5-5", client=FakeAnthropicSDK(final)).generate("s", MSGS)
+    billed = info.value.response
+    assert billed is not None and billed.output_tokens == 16000
+    assert billed.cost_usd == pytest.approx((6000 * 0.10 + 16000 * 0.50) / 1e6)
+
+
+class _FailingPricedClient(LLMClient):
+    name = "failing"
+
+    def __init__(self, cost):
+        self.cost, self.calls = cost, 0
+
+    def generate(self, system, messages, *, max_tokens=16000):
+        self.calls += 1
+        billed = LLMResponse(text="", model="m", provider="p", output_tokens=max_tokens, cost_usd=self.cost)
+        raise LLMError("response had no text (stop_reason=max_tokens)", billed)
+
+
+def test_cached_client_counts_logs_and_never_caches_billed_failures(tmp_path):
+    inner = _FailingPricedClient(cost=0.6)
+    log = tmp_path / "calls.jsonl"
+    client = CachedClient(inner, tmp_path / "cache", log, max_cost_usd=1.0)
+    for _ in range(2):  # not cached, so the same prompt is retried (and billed) again
+        with pytest.raises(LLMError, match="no text"):
+            client.generate("s", MSGS)
+    assert inner.calls == 2 and client.spent_usd == pytest.approx(1.2)
+    lines = [json.loads(l) for l in log.read_text().splitlines()]
+    assert [l["cost_usd"] for l in lines] == [0.6, 0.6] and all("no text" in l["error"] for l in lines)
+    with pytest.raises(LLMError, match="spend cap"):  # failures alone exhausted the cap
+        client.generate("s", MSGS)
+    assert inner.calls == 2

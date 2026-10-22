@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from capstrat.llm.anthropic_client import AnthropicClient
-from capstrat.llm.base import LLMClient, LLMError, LLMResponse, Message
+from capstrat.llm.base import LLMClient, LLMError, LLMResponse, Message, SpendCapError
 from capstrat.llm.cache import CachedClient
 from capstrat.llm.fake import FakeClient
 from capstrat.llm.openai_compat import OpenAICompatClient
@@ -19,8 +19,19 @@ __all__ = [
     "LLMResponse",
     "Message",
     "OpenAICompatClient",
+    "SpendCapError",
+    "client_kind_is_paid",
     "make_client",
 ]
+
+
+#: Client kinds that cost money per call; experiment runners refuse to start
+#: these without explicit confirmation.
+PAID_CLIENTS = frozenset({"anthropic", "openrouter"})
+
+
+def client_kind_is_paid(cfg: dict) -> bool:
+    return cfg.get("client") in PAID_CLIENTS
 
 
 def make_client(cfg: dict, cache_dir: Path | str | None = None, log_path: Path | str | None = None) -> LLMClient:

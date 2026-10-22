@@ -1,0 +1,18 @@
+# Tiny free pilot with a local model (needs qwen2.5-coder:7b and
+# `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`: the 4096 default silently truncates prompts).
+#   uv run python scripts/run_experiment.py --config configs/exp_ollama_pilot.yaml
+client: {client: ollama, model: "qwen2.5-coder:7b", strict_context: true}
+# Local context is small (OLLAMA_CONTEXT_LENGTH); keep prompt + output inside it.
+max_tokens: 6000
+max_tokens_revise: 6000
+games: [leduc]
+n_starts: 2
+rounds: 2
+arms: [full, tune_score]
+patience: 3
+tuner: cma
+budget: 500
+seeds: 1
+workers: 4
+llm_workers: 1          # Ollama serves one request at a time; extra threads just queue
+out: results/exp_ollama_pilot

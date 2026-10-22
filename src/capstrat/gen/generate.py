@@ -36,7 +36,7 @@ from capstrat.games import get_adapter
 from capstrat.games.base import GameAdapter
 from capstrat.gen.audit import AuditReport, audit_program, contract_feedback
 from capstrat.gen.prompts import PROMPT_VERSION, build_prompt, default_example_path
-from capstrat.llm.base import LLMClient, LLMResponse, Message
+from capstrat.llm.base import LLMClient, LLMResponse, Message, SpendCapError
 from capstrat.program import Program, ProgramError, load_program
 
 #: Wall-clock limit for checking a program: one evaluation at its init θ plus
@@ -182,6 +182,7 @@ class GenResult:
     cost_known: bool = True  # False if some call did not report a cost
     calls: list[dict] = field(default_factory=list)
     final_response: str | None = None  # kept only when no code could be extracted
+    spend_cap_hit: bool = False  # the client's spend cap stopped this conversation
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -215,51 +216,53 @@ def _attempt_record(index: int, code: str | None, checked: CheckResult | None, p
     return rec
 
 
-def generate_program(
-    client: LLMClient,
-    adapter: GameAdapter,
-    sample_index: int,
-    out_dir: str | Path,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    *,
-    check: Callable[[str], CheckResult] | None = None,
-    max_tokens: int = 16000,
-    example_program_path: str | Path | None = None,
-) -> GenResult:
-    """Generate, check and save one program as out_dir/sample_{i:03d}.{py,json}. Never raises.
+@dataclass
+class Conversation:
+    """One prompt plus up to max_attempts - 1 contract-only retries."""
 
-    `check` validates code (default: check_program in this thread); generate_many
-    passes one that defers to the main thread.
+    calls: list[dict] = field(default_factory=list)
+    tries: list[tuple[str | None, CheckResult | None, str | None]] = field(default_factory=list)  # (code, check, problem)
+    audits: list[dict] = field(default_factory=list)
+    text: str = ""  # the last reply
+    llm_error: str | None = None
+    spend_cap_hit: bool = False
+    model: str | None = None
+    provider: str | None = None
+
+
+def converse(
+    client: LLMClient,
+    system: str,
+    user: str,
+    sample_index: int,
+    max_attempts: int,
+    check: Callable[[str], CheckResult],
+    max_tokens: int = 16000,
+) -> Conversation:
+    """Ask, check the reply, and feed contract violations back until valid. Never raises.
+
+    Only contract violations are fed back: strategy quality is never
+    mentioned, so retries cannot leak evaluation results to the LLM.
     """
-    check = check or (lambda code: check_program(code, adapter))
-    system, user = build_prompt(adapter, example_program_path or default_example_path(adapter.name))
+    conv = Conversation()
     messages = [Message("user", user)]
     # Only the caching client distinguishes samples of the same prompt.
     kwargs = {"sample_index": sample_index} if getattr(client, "accepts_sample_index", False) else {}
-
-    res = GenResult(
-        game=adapter.name,
-        client=getattr(client, "name", type(client).__name__),
-        sample_index=sample_index,
-        prompt_version=PROMPT_VERSION,
-        valid=False,
-        error=None,
-        attempts=0,
-    )
-    # (code, check result, problem) per LLM reply
-    tries: list[tuple[str | None, CheckResult | None, str | None]] = []
-    text = ""
-    llm_error: str | None = None
     for attempt in range(max_attempts):
         try:
             resp = client.generate(system, messages, max_tokens=max_tokens, **kwargs)
-        except Exception as e:  # LLMError after the client's own retries, or a client bug
-            llm_error = f"llm error: {type(e).__name__}: {e}"
+        except SpendCapError as e:
+            conv.llm_error, conv.spend_cap_hit = f"llm error: {type(e).__name__}: {e}", True
             break
-        res.attempts += 1
-        res.calls.append(_call_record(resp))
-        res.model, res.provider = resp.model, resp.provider
-        text = resp.text or ""
+        except Exception as e:  # LLMError after the client's own retries, or a client bug
+            conv.llm_error = f"llm error: {type(e).__name__}: {e}"
+            billed = getattr(e, "response", None)
+            if billed is not None:  # e.g. thinking used up max_tokens: no text, but paid for
+                conv.calls.append(_call_record(billed))
+            break
+        conv.calls.append(_call_record(resp))
+        conv.model, conv.provider = resp.model, resp.provider
+        conv.text = text = resp.text or ""
         try:
             code = extract_code(text)
         except ValueError as e:
@@ -267,23 +270,35 @@ def generate_program(
         else:
             checked = check(code)
             problem, feedback = checked.error, checked.feedback
-        tries.append((code, checked, problem))
-        res.attempt_audits.append(_attempt_record(attempt + 1, code, checked, problem))
+        conv.tries.append((code, checked, problem))
+        conv.audits.append(_attempt_record(attempt + 1, code, checked, problem))
         retry = feedback is not None and attempt + 1 < max_attempts
-        res.attempt_audits[-1]["retry_requested"] = retry
+        conv.audits[-1]["retry_requested"] = retry
         if feedback is None:
             break
         if retry:
             messages = messages + [Message("assistant", text), Message("user", feedback)]
+    return conv
 
-    # Keep the last valid attempt; failing that, the last attempt.
+
+def finish_result(res: GenResult, conv: Conversation, out_dir: str | Path, stem: str) -> CheckResult | None:
+    """Fill `res` from a finished conversation, save out_dir/<stem>.{py,json}; return the kept check.
+
+    The kept program is the last valid attempt, or the last attempt if none is valid.
+    """
+    res.attempts = len(conv.calls)
+    res.calls = conv.calls
+    res.attempt_audits = conv.audits
+    res.model, res.provider = conv.model, conv.provider
+    res.spend_cap_hit = conv.spend_cap_hit
+    tries = conv.tries
     final = next((i for i in reversed(range(len(tries))) if tries[i][1] is not None and tries[i][1].valid), None)
     if final is None and tries:
         final = len(tries) - 1
     code, checked, problem = tries[final] if final is not None else (None, None, None)
     res.final_attempt = None if final is None else final + 1
     res.valid = checked is not None and checked.valid
-    res.error = None if res.valid else (problem or llm_error)
+    res.error = None if res.valid else (problem or conv.llm_error)
 
     if checked is not None and checked.program is not None:
         res.n_params = len(checked.program.params)
@@ -300,12 +315,11 @@ def generate_program(
     known = [c["cost_usd"] for c in res.calls if c["cost_usd"] is not None]
     res.cost_usd = float(sum(known))
     res.cost_known = len(known) == len(res.calls)
-    if code is None and text:
-        res.final_response = text
+    if code is None and conv.text:
+        res.final_response = conv.text
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    stem = f"sample_{sample_index:03d}"
     if code is not None:
         (out / f"{stem}.py").write_text(code)
         res.code_path = str((out / f"{stem}.py").resolve())
@@ -313,6 +327,39 @@ def generate_program(
         (out / f"{stem}.py").unlink(missing_ok=True)  # never leave an older run's program behind
     res.meta_path = str((out / f"{stem}.json").resolve())
     (out / f"{stem}.json").write_text(json.dumps(_jsonable(res.to_dict()), indent=2) + "\n")
+    return checked
+
+
+def generate_program(
+    client: LLMClient,
+    adapter: GameAdapter,
+    sample_index: int,
+    out_dir: str | Path,
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    *,
+    check: Callable[[str], CheckResult] | None = None,
+    max_tokens: int = 16000,
+    example_program_path: str | Path | None = None,
+    stem: str | None = None,
+) -> GenResult:
+    """Generate, check and save one program as out_dir/sample_{i:03d}.{py,json}. Never raises.
+
+    `check` validates code (default: check_program in this thread); generate_many
+    passes one that defers to the main thread. `stem` overrides the file name.
+    """
+    check = check or (lambda code: check_program(code, adapter))
+    system, user = build_prompt(adapter, example_program_path or default_example_path(adapter.name))
+    res = GenResult(
+        game=adapter.name,
+        client=getattr(client, "name", type(client).__name__),
+        sample_index=sample_index,
+        prompt_version=PROMPT_VERSION,
+        valid=False,
+        error=None,
+        attempts=0,
+    )
+    conv = converse(client, system, user, sample_index, max_attempts, check, max_tokens)
+    finish_result(res, conv, out_dir, stem or f"sample_{sample_index:03d}")
     return res
 
 
@@ -327,6 +374,42 @@ def _jsonable(x):
     return x
 
 
+class MainThreadExecutor:
+    """Run callables on the main thread on behalf of worker threads.
+
+    Program checks and leak reports execute LLM-written policies, whose
+    per-call timeout uses SIGALRM and so only works on the main thread.
+    Workers call `run(fn, ...)`, which blocks until the main thread, inside
+    `serve_until`, has executed it. Called on the main thread, `run` simply
+    calls fn.
+    """
+
+    def __init__(self) -> None:
+        self._requests: queue.Queue[tuple[Callable, tuple, dict, Future]] = queue.Queue()
+
+    def run(self, fn: Callable, *args, **kwargs):
+        if threading.current_thread() is threading.main_thread():
+            return fn(*args, **kwargs)
+        fut: Future = Future()
+        self._requests.put((fn, args, kwargs, fut))
+        return fut.result()
+
+    def serve_until(self, futures: list[Future]) -> None:
+        # A worker only finishes after its requests are answered, so once every
+        # future is done no request can still be waiting in the queue.
+        while not all(f.done() for f in futures):
+            try:
+                fn, args, kwargs, fut = self._requests.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            try:
+                fut.set_result(fn(*args, **kwargs))
+            except BaseException as e:  # never leave a worker blocked
+                fut.set_exception(e)
+                if not isinstance(e, Exception):
+                    raise
+
+
 def generate_many(
     client: LLMClient,
     game: str,
@@ -334,31 +417,22 @@ def generate_many(
     out_dir: str | Path,
     workers: int = 4,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    max_tokens: int = 16000,
 ) -> list[GenResult]:
     """Generate samples 0..n-1 for `game`; LLM calls in threads, checks on this thread."""
     adapter = get_adapter(game)
-    requests: queue.Queue[tuple[str, Future]] = queue.Queue()
+    main = MainThreadExecutor()
 
-    def check_on_caller(code: str) -> CheckResult:
-        fut: Future = Future()
-        requests.put((code, fut))
-        return fut.result()
+    def check_on_main(code: str) -> CheckResult:
+        # Looked up at call time so tests can patch check_program.
+        return main.run(lambda: check_program(code, adapter))
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = [
-            pool.submit(generate_program, client, adapter, i, out_dir, max_attempts, check=check_on_caller)
+            pool.submit(
+                generate_program, client, adapter, i, out_dir, max_attempts, check=check_on_main, max_tokens=max_tokens
+            )
             for i in range(n)
         ]
-        # A worker only finishes after its checks are answered, so once every
-        # future is done no request can still be waiting in the queue.
-        while not all(f.done() for f in futures):
-            try:
-                code, fut = requests.get(timeout=0.05)
-            except queue.Empty:
-                continue
-            try:
-                fut.set_result(check_program(code, adapter))
-            except BaseException as e:  # never leave a worker blocked
-                fut.set_exception(e)
-                raise
+        main.serve_until(futures)
     return [f.result() for f in futures]

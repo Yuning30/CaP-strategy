@@ -118,18 +118,6 @@ class AnthropicClient(LLMClient):
         return self._to_response(final)
 
     def _to_response(self, final: Any) -> LLMResponse:
-        # A classifier decline is an HTTP 200, so stop_reason must be checked
-        # before trusting content (which is empty or partial on a refusal).
-        if final.stop_reason == "refusal":
-            details = getattr(final, "stop_details", None)
-            category = getattr(details, "category", None) if details is not None else None
-            raise LLMError(f"{self.name}: model refused the request (stop_reason=refusal, category={category})")
-
-        # Thinking (and fallback marker) blocks are skipped; only text counts.
-        text = "".join(block.text for block in final.content if block.type == "text")
-        if not text.strip():
-            raise LLMError(f"{self.name}: response had no text (stop_reason={final.stop_reason})")
-
         usage = final.usage
         input_tokens = usage.input_tokens or 0
         output_tokens = usage.output_tokens or 0
@@ -137,7 +125,9 @@ class AnthropicClient(LLMClient):
         # top-level model names the one that produced this message.
         iterations = getattr(usage, "iterations", None) or []
         fallback_ran = any(getattr(it, "type", None) == "fallback_message" for it in iterations)
-        return LLMResponse(
+        # Thinking (and fallback marker) blocks are skipped; only text counts.
+        text = "".join(block.text for block in final.content if block.type == "text")
+        response = LLMResponse(
             text=text,
             model=final.model,
             provider="anthropic",
@@ -147,3 +137,17 @@ class AnthropicClient(LLMClient):
             stop_reason=final.stop_reason,
             raw={"id": getattr(final, "id", None), "fallback_ran": fallback_ran},
         )
+
+        # Failures below were still billed (e.g. all of max_tokens spent on
+        # thinking), so the response rides along on the error for cost tracking.
+        # A classifier decline is an HTTP 200, so stop_reason must be checked
+        # before trusting content (which is empty or partial on a refusal).
+        if final.stop_reason == "refusal":
+            details = getattr(final, "stop_details", None)
+            category = getattr(details, "category", None) if details is not None else None
+            raise LLMError(
+                f"{self.name}: model refused the request (stop_reason=refusal, category={category})", response
+            )
+        if not text.strip():
+            raise LLMError(f"{self.name}: response had no text (stop_reason={final.stop_reason})", response)
+        return response

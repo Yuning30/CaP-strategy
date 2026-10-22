@@ -20,10 +20,12 @@ from capstrat.gen.generate import (
     slugify,
 )
 from capstrat.gen.prompts import PROMPT_VERSION, build_prompt, default_example_path
+from capstrat.gen.revise import REVISE_PROMPT_VERSION, build_revise_prompt, revise_program, revise_sample_index
 
 __all__ = [
     "DEFAULT_MAX_ATTEMPTS",
     "PROMPT_VERSION",
+    "REVISE_PROMPT_VERSION",
     "VALID_MAX_REPAIR_FRAC",
     "AuditReport",
     "CheckResult",
@@ -31,6 +33,7 @@ __all__ = [
     "HiddenConstant",
     "audit_program",
     "build_prompt",
+    "build_revise_prompt",
     "check_program",
     "contract_feedback",
     "default_example_path",
@@ -39,5 +42,7 @@ __all__ = [
     "find_unused_params",
     "generate_many",
     "generate_program",
+    "revise_program",
+    "revise_sample_index",
     "slugify",
 ]
