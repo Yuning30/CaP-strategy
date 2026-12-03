@@ -1,0 +1,35 @@
+# Task 0 template. Use scripts/serve_local_model.py --launch to create a copy
+# with the actual server version/package set and an isolated cache identity.
+client:
+  client: openai_compat
+  base_url: http://127.0.0.1:8000/v1
+  model: Qwen/Qwen3.5-27B-FP8
+  api_key_env: VLLM_API_KEY  # export VLLM_API_KEY=local for an unauthenticated local server
+  paid: false
+  max_cost_usd: 0.01       # local tokens cost $0; zero would block all uncached calls
+  extra_body:
+    chat_template_kwargs: {enable_thinking: false}
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+provenance:
+  model_id: Qwen/Qwen3.5-27B-FP8
+  model_revision: 97f5941bf617e31c5e237364a8602ce3f03a551a
+  quantization: FP8 block128 weights, Marlin W8A16 on Ampere
+  server: vllm
+  thinking: false
+# Two-program integration smoke; research comparisons still need more starts/seeds.
+games: [leduc]
+n_starts: 2
+rounds: 0
+arms: [full]
+tuner: cma
+budget: 3000
+seeds: 1
+workers: 2
+llm_workers: 2
+max_tokens: 16000
+max_attempts: 3
+out: results/task0_vllm_smoke
+cache_dir: results/llm_cache_vllm
+log_path: results/llm_logs/task0_vllm_smoke.jsonl

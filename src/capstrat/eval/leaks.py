@@ -41,7 +41,7 @@ from typing import Any
 
 import numpy as np
 
-from capstrat.eval.exploitability import _fresh_obs, _table, _to_distribution, freeze_obs
+from capstrat.eval.exploitability import _policy_slots, _table, freeze_obs
 from capstrat.games.base import GameAdapter
 from capstrat.program.contract import Program
 
@@ -59,6 +59,10 @@ _FIX_TARGETS = 3
 #: Most situations the fix search evaluates per report (bounds the cost when
 #: many situations have similar value_lost).
 MAX_FIX_CANDIDATES = 64
+
+
+class UnsupportedTreeError(ValueError):
+    """The vectorized kernel cannot solve this topology; OpenSpiel still can."""
 
 
 @dataclass
@@ -175,8 +179,8 @@ class _Tree:
 
         # Slots: infostate i owns slots offset[i] .. offset[i] + len(legal_ids) - 1.
         sizes = [len(info.legal_ids) for info in infos]
-        self.offset = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
-        self.n_slots = int(sum(sizes))
+        self.offset = table.offset
+        self.n_slots = table.n_slots
         self.slot_info = np.repeat(np.arange(len(infos)), sizes)
 
         parent, depth, edge_slot, chance_p, kind, info_of, util0 = [], [], [], [], [], [], []
@@ -223,6 +227,11 @@ class _Tree:
         self.edge_player[0] = -1
         self.decision_nodes = np.flatnonzero(self.kind == 1)
         self.slot_uniform = 1.0 / np.repeat(np.array(sizes, dtype=float), sizes)
+        # Publish a fully initialized, read-only layout. Evaluation may run
+        # concurrently; per-call work arrays belong to seat_pass, not the tree.
+        self._slot_idx = np.maximum(self.edge_slot, 0)
+        self._chance_reach = self.reach(np.where(self.edge_slot < 0, self.chance_p, 1.0))
+        self._mine = [self.edge_player == pl for pl in (0, 1)]
 
         # Best responses are solved level by level, which needs every history
         # of an infostate at one depth (true for all our games: the betting /
@@ -231,7 +240,7 @@ class _Tree:
         dn = self.decision_nodes
         info_depth[self.info_of[dn]] = depth_arr[dn]
         if np.any(info_depth[self.info_of[dn]] != depth_arr[dn]):
-            raise ValueError(f"{adapter.name}: an infostate spans several tree depths; leak reports need one depth")
+            raise UnsupportedTreeError(f"{adapter.name}: an infostate spans several tree depths; leak reports need one depth")
         # Per parent depth d: the edges into depth d+1 chosen by each player,
         # and each player's infostates at depth d.
         self.edges_by = [[np.flatnonzero(self.edge_player[lvl] == q) for q in (0, 1)] for lvl in self.levels]
@@ -277,6 +286,11 @@ class _Tree:
             r[lvl] = r[self.parent[lvl]] * w[lvl]
         return r
 
+    def exploitability(self, sigma: np.ndarray) -> float:
+        # seat_pass returns OUR payoff against the opponent's best response.
+        # The zero-sum exploitability is the mean of the opposite payoffs.
+        return -sum(float(self.seat_pass(sigma, p)[0][0]) for p in (0, 1)) / 2
+
     def seat_pass(self, sigma: np.ndarray, p: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Solve the exploiter of seat p and evaluate seat p against it.
 
@@ -291,10 +305,6 @@ class _Tree:
         our "impossible" moves, so a leak never comes from a careless exploiter.
         """
         q = 1 - p
-        if not hasattr(self, "_chance_reach"):  # sigma-independent parts, computed once
-            self._slot_idx = np.maximum(self.edge_slot, 0)
-            self._chance_reach = self.reach(np.where(self.edge_slot < 0, self.chance_p, 1.0))
-            self._mine = [self.edge_player == pl for pl in (0, 1)]
         s, mine, r_c = self._slot_idx, self._mine[p], self._chance_reach
         ours_w = np.where(mine, sigma[s], 1.0)
         tremble = (1 - _TREMBLE) * sigma + _TREMBLE * self.slot_uniform
@@ -365,35 +375,17 @@ def policy_slots(adapter: GameAdapter, program: Program, theta: Mapping[str, flo
 
     Raises ValueError if the policy raises: a leak report needs a complete policy.
     """
-    tree = _tree(adapter)
-    sigma = np.zeros(tree.n_slots)
-    n_repaired = 0
-    for i, info in enumerate(tree.table.infostates):
-        try:
-            out = program.policy(_fresh_obs(info.obs), dict(theta))
-        except (Exception, SystemExit) as e:
-            raise ValueError(f"policy raised {type(e).__name__}: {e} (obs={info.obs})") from None
-        try:
-            dist, repaired = _to_distribution(out, info)
-        except Exception:
-            dist, repaired = [1.0 / len(info.legal_ids)] * len(info.legal_ids), True
-        n_repaired += repaired
-        sigma[tree.offset[i] : tree.offset[i] + len(dist)] = dist
-    return sigma, n_repaired
+    return _policy_slots(_table(adapter), program, theta)
 
 
 def slots_to_table(adapter: GameAdapter, sigma: np.ndarray) -> dict[str, list[tuple[int, float]]]:
     """Slot probabilities as the {infostate key: [(action id, prob)]} table OpenSpiel takes."""
-    tree = _tree(adapter)
-    return {
-        info.key: list(zip(info.legal_ids, sigma[tree.offset[i] : tree.offset[i] + len(info.legal_ids)].tolist()))
-        for i, info in enumerate(tree.table.infostates)
-    }
+    return _table(adapter).slots_to_table(sigma)
 
 
 def slots_exploitability(adapter: GameAdapter, sigma: np.ndarray) -> float:
     """Exact exploitability of a slot-probability policy (same quantity as evaluate())."""
-    return _tree(adapter).table.exploitability(slots_to_table(adapter, sigma))
+    return _table(adapter).slots_exploitability(sigma)
 
 
 def situation_slots(adapter: GameAdapter, leak: Leak) -> np.ndarray:

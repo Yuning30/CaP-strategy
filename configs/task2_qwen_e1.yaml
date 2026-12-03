@@ -1,0 +1,46 @@
+# E1 template for the pinned Qwen27B vLLM setup in docs/LOCAL_MODELS.md.
+# Use the launcher's recorded provenance and client identity if the serving setup changes.
+# Responses are reused only when prompt, client settings and sample index match.
+client:
+  client: openai_compat
+  base_url: http://127.0.0.1:8000/v1
+  model: Qwen/Qwen3.5-27B-FP8
+  api_key_env: VLLM_API_KEY
+  paid: false
+  max_cost_usd: 0.01
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+  name: vllm:Qwen/Qwen3.5-27B-FP8:5e3f3b662c23dc6f
+provenance:
+  model_id: Qwen/Qwen3.5-27B-FP8
+  model_revision: 97f5941bf617e31c5e237364a8602ce3f03a551a
+  quantization: FP8 block128 weights, Marlin W8A16 on Ampere
+  server: vllm
+  server_version: 0.19.0
+  thinking: false
+  max_model_len: 32768
+  max_num_seqs: 2
+games:
+- leduc
+- liars_dice
+- goofspiel
+n_starts: 20
+rounds: 0
+arms:
+- full
+tuner: cma
+budget: 3000
+seeds: 5
+llm_workers: 2
+max_tokens: 16000
+max_attempts: 3
+out: results/task2/e1_qwen27b
+cache_dir: results/llm_cache_vllm
+log_path: results/task2/e1_calls.jsonl
+tuner_kwargs:
+  n_jobs: 1
+cfr_cache: results/cfr_cache/reference.json

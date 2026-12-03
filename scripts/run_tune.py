@@ -33,7 +33,7 @@ from capstrat.tune.runner import (  # noqa: F401  (re-exported for run_e1 and ph
 
 DEFAULTS = {"tuner": "cma", "budget": 1000, "seed": 0, "out": "results/", "max_repair_frac": DEFAULT_MAX_REPAIR_FRAC}
 # Tuner options exposed as flags; each is passed on only when set.
-TUNER_OPTS = {"sigma0": float, "popsize": int, "elite_frac": float, "smoothing": float, "noise0": float}
+TUNER_OPTS = {"sigma0": float, "popsize": int, "elite_frac": float, "smoothing": float, "noise0": float, "n_jobs": int}
 
 
 def git_commit() -> str:
@@ -136,7 +136,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         f"(default {DEFAULT_MAX_REPAIR_FRAC}; 'none' disables)",
     )
     for name, typ in TUNER_OPTS.items():
-        p.add_argument("--" + name.replace("_", "-"), dest=name, type=typ, default=None)
+        p.add_argument("--" + name.replace("_", "-"), dest=name, type=typ, default=None,
+                       help="parallel CMA candidate workers (default 1)" if name == "n_jobs" else None)
     p.set_defaults(**DEFAULTS)
 
     if known.config:

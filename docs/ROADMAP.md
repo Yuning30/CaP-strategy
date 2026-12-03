@@ -4,6 +4,11 @@ Work through the tasks **in order**; each ends with a checkable "Done when". Sta
 2026-10-22: Phases 0–2 are built (exact evaluator, tuners, LLM generation/audit, outer
 loop with leak reports, `scripts/run_experiment.py`). See AGENTS.md for the architecture.
 
+**Candidate research direction:** [equilibrium-policy distillation into strategy
+programs](DISTILLATION_DIRECTION.md) records the teacher-oracle proposal, prior
+work, and a possible first comparison protocol. Its scope and priority are
+undecided; it is not a scheduled task and does not change the pause after E1.
+
 Rules that apply to every task:
 - **Money.** Paid runs need `--dry-run` first, then `--yes`, and always `max_cost_usd` in the
   config. Prefer Haiku or a local model; Opus only for small headline subsets.
@@ -15,6 +20,10 @@ Rules that apply to every task:
   current behaviour, so older configs still reproduce.
 - Record every experiment in `docs/EXPERIMENTS.md` (date, commit, config, headline numbers,
   conclusion). Keep raw outputs in `results/` (git-ignored).
+- **Use current code.** Save inputs and implementation hashes, not repository source
+  copies. Mark results from older implementations outdated and rerun them with the
+  latest validated code before using them for a current design decision. Use the
+  shared runner in `docs/DECISION_EXPERIMENTS.md` for comparisons across models.
 
 ---
 
@@ -73,11 +82,21 @@ parallel tuning reproduces serial results; a benchmark table is in `docs/EXPERIM
 
 1. Run E1 with Haiku on Leduc, Liar's Dice and Goofspiel: 20 programs per game, budget
    3000, 5 seeds (expected well under $1; cap $1.50).
-2. Small Sonnet subset (8 programs per game) if budget allows.
+2. Small Sonnet subset (8 programs per game) if budget allows. **User-directed
+   skip (2026-10-23): do not use Sonnet.** The attempted subset was stopped;
+   partial outputs are not completed evidence. This restriction also applies to
+   later optional Sonnet subsets in this roadmap unless the user changes it.
 3. Apply the pre-registered rule: **go** if the median parameter gap is ≥ 30% of
    Expl(θ_LLM) in ≥ 2 of the 3 non-Kuhn games.
 
 **Done when:** `report.md` shows the decision; the result is logged in `docs/EXPERIMENTS.md`.
+
+**Completed 2026-10-23:** Haiku E1 **GO**; median relative parameter gaps
+57.80% (Leduc), 25.32% (Liar's Dice), 35.57% (Goofspiel), with 59/60 valid
+programs and 295 successful tuning runs. Final report:
+`results/task2_claude/recovered_e1/report.md`; independent audit verified.
+**Paused at the user's request after E1. Do not start the next experiment
+until the user resumes.**
 
 ## Task 3 — Settle the open design choices (Leduc, Haiku)
 
@@ -95,18 +114,9 @@ Run them in this order (cheapest and most likely to matter first):
    of rewriting the program. Flag: `edit_mode: full | targeted`.
 3. **Acceptance rule.** Strict improvement vs occasionally keeping a slightly worse program
    (annealing on exploitability). Flag: `accept: strict | anneal`.
-4. **Population outer loop (main algorithmic change).** Keep a population of tuned
-   programs; compute the meta-Nash mixture over them (exact, via the matrix game of
-   pairwise payoffs); each round the LLM writes a program that should beat the *mixture*,
-   with leaks computed against the mixture; the final strategy is the mixture. Report the
-   mixture's exploitability (exact: mix the policy tables by realization weights, or
-   evaluate the mixed behaviour strategy). New arm: `population`.
-5. **Inner optimizer.** CMA-ES vs CMA-ES followed by exploitability-descent polish for
-   smooth programs (gradient of the value against the fixed best response w.r.t. θ, via
-   finite differences or autodiff). Flag: `inner: cma | cma+descent`.
-6. **Observation features.** Add derived features (hand equity vs a uniform opponent hand,
+4. **Observation features.** Add derived features (hand equity vs a uniform opponent hand,
    pot odds, rank percentile) to the Leduc obs. Watch: structure gap and code size.
-7. **Program expressiveness.** Prompt guidance toward soft mixing (sigmoid/temperature) and
+5. **Program expressiveness.** Prompt guidance toward soft mixing (sigmoid/temperature) and
    a cap on the number of params. Watch: the reach-weighted mixing gap vs CFR+
    (see the mixing analysis: tuned programs mix at ~41–45% of reach, CFR+ at ~74%).
 
@@ -117,12 +127,16 @@ describes the frozen algorithm (v1) and the config that runs it.
 
 1. **E1** on all three non-Kuhn games for Haiku, a local open-weight model, and a small
    Sonnet/Opus subset.
-2. **E3** full ablation (tuning on/off × leak report vs score only, plus best-of-n and the
-   population arm if adopted) with ≥ 16 starts per game.
+2. **E3** full ablation (tuning on/off × leak report vs score only, plus best-of-n)
+   with ≥ 16 starts per game.
 3. **E4** model strength: the small and strong local models chosen in Task 0.5 + Haiku
    (+ Opus subset). Serve local models with vLLM so `llm_workers` requests run concurrently.
 4. **Convergence figure:** best-so-far exploitability per round, per method, with CFR+
    reference lines at 10/30/100 iterations.
+
+**Candidate baseline:** PSRO (Policy-Space Response Oracles). Removed from the Task 3
+design choices at the user's request; consider it as a baseline for the main comparisons.
+Its inclusion and configuration are not yet decided.
 
 **Done when:** figures and tables for a workshop paper exist, with CIs.
 

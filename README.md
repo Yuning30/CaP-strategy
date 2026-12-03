@@ -2,13 +2,18 @@
 
 Strategy *programs* for imperfect-information games declare tunable numbers θ
 in `PARAMS`; an optimizer tunes θ to minimize **exact** exploitability
-(computed with OpenSpiel). Two quantities matter:
+(on OpenSpiel game trees). Two quantities matter:
 
 - **parameter gap** = Expl(θ_init) − Expl(θ*): what tuning removed;
 - **structure gap** = Expl(θ*): what the program's structure cannot remove.
 
 Phase 0 uses hand-written programs for Kuhn and Leduc poker; later phases have
 an LLM write them.
+
+See the [roadmap](docs/ROADMAP.md) for planned work and the
+[distillation research note](docs/DISTILLATION_DIRECTION.md) for a proposed
+extension that learns strategy programs from an equilibrium-policy oracle,
+including related work and candidate comparisons.
 
 ## Setup
 
@@ -65,6 +70,42 @@ on the command line win. Each run prints the gaps and writes
 `results/<timestamp>_<game>_<program>_<tuner>_s<seed>/` with `config.yaml`,
 `history.jsonl`, `summary.json` and `convergence.png`.
 
+CMA-ES can score a generation in parallel with `--n-jobs 4` (or
+`tuner_kwargs: {n_jobs: 4}` in experiment configs). It defaults to one
+process. For deterministic objectives, the seed gives the same ordered
+history and result at every worker count. The process pool is capped by the
+initial population size; larger worker requests do not create idle workers.
+Custom parallel objectives must be picklable module-level callables, and
+scripts need the usual `if __name__ == "__main__":` guard.
+
+Experiment `workers` defaults to the available CPU count minus one, divided
+by the requested inner `n_jobs` to avoid multiplying two full-machine pools.
+Explicit `workers` settings are retained; actual pools also respect the number
+of available jobs. For many programs and seeds, outer parallelism with
+`n_jobs: 1` avoids repeated inner-pool startup.
+The unified runner controls generation separately with `llm_workers` (default
+4). Legacy `run_e1.py` defaults to 8 generation threads; an explicit `workers`
+setting retains its former generation concurrency unless `llm_workers` overrides it.
+
+Set `pipeline: true` to give each process one complete program trial: generate,
+audit, then tune every seed. Earlier programs can tune while later replies are
+pending. One pool uses at most `workers` processes; `llm_workers` limits API
+requests across them, and all processes share one spending counter. This mode
+requires `tuner_kwargs.n_jobs: 1` and a client constructed from configuration.
+Audits retain their SIGALRM timeouts on each worker's main thread. The default
+remains `false`; runs with saved starting programs use the existing tuning path.
+
+```bash
+uv run python scripts/run_tune.py --game leduc --program equity_rich --budget 3000 --n-jobs 4
+uv run python scripts/bench_eval.py --budget 1000 --jobs 1 4 16 all
+```
+
+The benchmark reports warm evaluation latency, cold initialization separately,
+and tuning throughput including worker startup. It verifies complete history
+equality against serial tuning and saves JSON under `results/task1/`.
+Evaluation uses a vectorized best response and one policy call per distinct
+observation; independent OpenSpiel checks enforce agreement within `1e-9`.
+
 ## Phase 0 report
 
 ```bash
@@ -105,7 +146,45 @@ uv run python scripts/check_leaks.py                                            
   and refuses a paid client without `--yes`; `max_cost_usd` caps spending and
   a capped run still writes its report.
 
-### Local models (Ollama)
+For the failed-revision memory comparison, `revise_memory: 3` shows the last
+three valid, tuned, rejected candidates to later revision prompts, with bounded
+diffs and scores. It is supported for `full` and `tune_score`; the default `0`
+preserves existing prompts and cache keys. Generation and contract retries
+retain their existing feedback rules. The paired protocol is
+`configs/designs/memory.yaml`; choose its model separately under `configs/models/`.
+
+Compare saved runs using the same starting source and tuning protocol:
+
+```bash
+uv run python scripts/compare_experiments.py BASE/report.json VARIANT/report.json \
+  --baseline-arm full --variant-arm full --out results/comparisons/memory
+uv run python scripts/roadmap_status.py
+```
+
+The comparison reports deterministic 95% bootstrap intervals over paired starts,
+with missing or inconsistent evidence explicitly excluded. It also reports
+acceptance after round 1, regression size, cost, and measured chain wall time.
+The status command reads the running study's job record, sample counts, model
+calls and server health without changing the experiment.
+
+Decision experiments can also be repeated across models using a shared protocol
+and starting-program panel. See [Repeatable decision experiments](docs/DECISION_EXPERIMENTS.md)
+for Qwen, Haiku and custom API endpoint profiles, current-code execution, and
+cross-model effect comparisons. New runs always use current repository code;
+outdated results are marked for rerun. A decision from one model remains
+specific to that model until replicated.
+
+### Local models
+
+For the lab-server setup with vLLM, pinned model revisions, GPU memory allocation,
+and the two-program E1 smoke run, see [Local models](docs/LOCAL_MODELS.md).
+The generic client config uses `client: openai_compat` with `base_url`, `model`
+and `api_key_env`. Loopback endpoints default to free; set `paid: false` for a
+free remote lab server or `paid: true` for a local proxy to a paid service.
+Generated smoke configs record the model revision, quantization, and actual
+server version in `provenance`, which is retained in both experiment reports.
+
+#### Ollama
 
 Ollama runs every model with the server's context window, not the model's:
 `OLLAMA_CONTEXT_LENGTH` (4096 by default in many versions), and it silently

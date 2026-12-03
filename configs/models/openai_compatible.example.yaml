@@ -1,0 +1,26 @@
+# Copy and configure the endpoint, model, and BOTH token prices before use.
+# Prices are USD per million tokens, supplied by the user from their provider.
+# Null prices deliberately make this paid profile fail preparation validation.
+# Reported usage.cost takes precedence; configured rates are a flat estimate
+# when only token usage is reported (no separate discounts/cache tiers/fees).
+# A spend cap is accounting after each call, with possible in-flight overshoot.
+schema_version: 1
+label: replace-with-provider-and-model
+client:
+  client: openai_compat
+  base_url: https://api.example.invalid/v1
+  model: REPLACE_WITH_PROVIDER_MODEL_ID
+  api_key_env: MODEL_API_KEY
+  paid: true
+  max_cost_usd: 1.25
+  input_price_per_million: null
+  output_price_per_million: null
+generation:
+  max_tokens: 16000
+  max_tokens_revise: 32000
+execution:
+  workers: 127
+  llm_workers: 2
+metadata:
+  family: REPLACE_WITH_MODEL_FAMILY
+  accounting_note: Cached responses retain historical costs and are not repriced when rates change.

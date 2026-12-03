@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_tune import ROOT, run_one  # noqa: E402
+from capstrat.resources import resolve_workers
 
 CHECKPOINTS = (1000, 2000, 5000)
 
@@ -64,12 +65,13 @@ def main() -> int:
     p.add_argument("--seeds", type=int, default=10)
     p.add_argument("--cem-seeds", type=int, default=5)
     p.add_argument("--budget", type=int, default=max(CHECKPOINTS))
-    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--workers", type=int, help="tuning processes (default: available CPUs minus one)")
     args = p.parse_args()
+    args.workers = resolve_workers(args.workers)
 
     jobs = [(prog, "cma", args.budget, s) for prog in args.programs for s in range(args.seeds)]
     jobs += [(prog, "cem", args.budget, s) for prog in args.programs for s in range(args.cem_seeds)]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+    with ProcessPoolExecutor(max_workers=min(args.workers, max(1, len(jobs)))) as pool:
         rows = list(pool.map(job, jobs))
 
     out = ROOT / "results"

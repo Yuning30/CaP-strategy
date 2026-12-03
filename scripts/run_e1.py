@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import multiprocessing
 import statistics
 import sys
 import time
@@ -32,7 +33,12 @@ import numpy as np
 import yaml
 from run_tune import DEFAULT_MAX_REPAIR_FRAC, git_commit, run_one
 
+from capstrat.resources import resolve_workers
 from capstrat.gen import DEFAULT_MAX_ATTEMPTS, PROMPT_VERSION, GenResult, generate_many, slugify
+from capstrat.gen.generate import generate_program
+from capstrat.games import get_adapter
+from capstrat.llm import make_client
+from capstrat.llm.cache import CachedClient, SharedSpendBudget
 
 GAP_THRESHOLD = 0.3  # a program "has a parameter gap" if tuning removes >= 30% of Expl(θ_LLM)
 GO_MIN_GAMES = 2  # non-Kuhn games that must clear the threshold (on the median)
@@ -44,7 +50,9 @@ DEFAULTS = {
     "tuner_kwargs": {},
     "budget": 1000,
     "seeds": 5,
-    "workers": 8,
+    "workers": None,
+    "llm_workers": None,  # preserve explicit legacy workers; otherwise generation stays at 8
+    "pipeline": False,  # overlap generation/audit with round-zero tuning
     "max_attempts": DEFAULT_MAX_ATTEMPTS,
     "max_repair_frac": DEFAULT_MAX_REPAIR_FRAC,  # tuning penalty threshold (run_tune)
     "out": "results/e1",
@@ -54,6 +62,20 @@ DEFAULTS = {
 }
 
 
+
+def _resolve_config(cfg: dict) -> dict:
+    cfg = {**DEFAULTS, **cfg}
+    if not isinstance(cfg["pipeline"], bool):
+        raise ValueError("pipeline must be a boolean")
+    # Historically workers controlled both processes and generation threads.
+    # Keep that meaning for explicit old configs while scaling only CPU work
+    # when workers is omitted. The new override controls generation separately.
+    if cfg["llm_workers"] is None:
+        cfg["llm_workers"] = cfg["workers"] if cfg["workers"] is not None else 8
+    cfg["llm_workers"] = resolve_workers(cfg["llm_workers"])
+    cfg["workers"] = resolve_workers(cfg["workers"], (cfg["tuner_kwargs"] or {}).get("n_jobs", 1))
+    return cfg
+
 def load_config(path: str | Path) -> dict:
     cfg = yaml.safe_load(Path(path).read_text()) or {}
     unknown = sorted(set(cfg) - set(DEFAULTS) - {"client"})
@@ -61,7 +83,7 @@ def load_config(path: str | Path) -> dict:
         raise ValueError(f"unknown keys in {path}: {unknown}")
     if "client" not in cfg:
         raise ValueError(f"{path} has no `client:` section")
-    return {**DEFAULTS, **cfg}
+    return _resolve_config(cfg)
 
 
 # ---------------------------------------------------------------- tuning
@@ -77,8 +99,103 @@ def _tune_job(key: tuple) -> tuple[tuple, dict]:
         return key, {"error": f"{type(e).__name__}: {e}"}
 
 
+def _print_tuning_result(key: tuple, result: dict) -> None:
+    tag = result.get("error") or f"expl_tuned_norm={result['expl_tuned_normalized']:.4f}"
+    print(f"  tuned {key[0]} {Path(key[1]).name} s{key[4]}: {tag}", flush=True)
+
+
+def validate_pipeline_client(cfg: dict, client) -> None:
+    """Reject unreconstructible clients before creating outputs or dispatching calls."""
+    if (cfg["tuner_kwargs"] or {}).get("n_jobs", 1) != 1:
+        raise ValueError("pipeline requires tuner_kwargs.n_jobs=1; each program worker tunes its own seeds")
+    if len(set(cfg["games"])) != len(cfg["games"]):
+        raise ValueError("pipeline requires distinct games so each program has one owner")
+    for key in ("llm_workers", "seeds"):
+        if type(cfg[key]) is not int or cfg[key] < 1:
+            raise ValueError(f"pipeline {key} must be a positive integer")
+    configured = cfg.get("client")
+    factory = getattr(client, "factory_config", None)
+    if type(client) is not CachedClient or not isinstance(configured, dict) or factory is None:
+        raise ValueError("pipeline requires a CachedClient made by make_client with matching serializable client config")
+    # The shared budget supplies the current cap, including changes between stages.
+    effective = lambda settings: {key: value for key, value in settings.items() if key != "max_cost_usd"}
+    if effective(configured) != effective(factory):
+        raise ValueError("pipeline client config differs from the supplied factory client's settings")
+    if Path(cfg["cache_dir"]).resolve() != client.cache_dir.resolve():
+        raise ValueError("pipeline cache_dir differs from the supplied client's cache")
+    if configured.get("client") == "fake" and client.max_cost_usd != 0:
+        raise ValueError("pipeline FakeClient requires cached-only execution with max_cost_usd=0")
+
+
+_PROGRAM_CLIENT = None
+_PROGRAM_PRINT_LOCK = None
+
+
+def _init_program_worker(client_cfg: dict, cache_dir: str, log_path: str | None, budget, api_limiter) -> None:
+    global _PROGRAM_CLIENT, _PROGRAM_PRINT_LOCK
+    _PROGRAM_CLIENT = make_client(client_cfg, cache_dir=cache_dir, log_path=log_path)
+    _PROGRAM_CLIENT.bind_shared_execution(budget, api_limiter)
+    _PROGRAM_PRINT_LOCK = budget.lock
+
+
+def _program_job(job: tuple) -> tuple[GenResult, list[dict]]:
+    """One child main thread owns generate -> audit/save -> all tuning seeds."""
+    game, index, out_dir, max_attempts, max_tokens, tuner, budget, seeds, kwargs_json, max_repair_frac = job
+    result = generate_program(
+        _PROGRAM_CLIENT, get_adapter(game), index, out_dir, max_attempts, max_tokens=max_tokens
+    )
+    runs = []
+    if result.valid:
+        for seed in range(seeds):
+            key = (game, result.code_path, tuner, budget, seed, kwargs_json, max_repair_frac)
+            _, summary = _tune_job(key)
+            runs.append({"seed": seed, **summary})
+            with _PROGRAM_PRINT_LOCK:
+                _print_tuning_result(key, summary)
+    return result, runs
+
+
+def generate_and_tune(client, cfg: dict, destinations: dict[str, Path], n: int, max_tokens: int = 16000):
+    """Run bounded independent program jobs, with one shared API/spend limit.
+
+    Spawn gives each program's audit and tuning its own main thread for SIGALRM.
+    A worker never sees another program's tuning results; only contract retries
+    enter generation. Jobs and returned runs retain game/sample/seed order.
+    """
+    validate_pipeline_client(cfg, client)
+    kwargs_json = json.dumps(cfg["tuner_kwargs"] or {}, sort_keys=True)
+    jobs = [
+        (game, index, str(destinations[game]), cfg["max_attempts"], max_tokens,
+         cfg["tuner"], cfg["budget"], cfg["seeds"], kwargs_json, cfg["max_repair_frac"])
+        for game in cfg["games"] for index in range(n)
+    ]
+    gens = {game: [] for game in cfg["games"]}
+    runs = {}
+    if not jobs:
+        return gens, runs
+    ctx = multiprocessing.get_context("spawn")
+    shared_budget = SharedSpendBudget.create(ctx, spent_usd=client.spent_usd, max_cost_usd=client.max_cost_usd)
+    api_limiter = ctx.BoundedSemaphore(cfg["llm_workers"])
+    client.bind_shared_execution(shared_budget, api_limiter)
+    workers = min(resolve_workers(cfg.get("workers")), len(jobs))
+    print(f"pipeline: {workers} program workers, at most {cfg['llm_workers']} API requests in flight", flush=True)
+    with ProcessPoolExecutor(
+        max_workers=workers, mp_context=ctx, initializer=_init_program_worker,
+        initargs=(client.factory_config, str(client.cache_dir),
+                  str(client.log_path) if client.log_path is not None else None, shared_budget, api_limiter),
+    ) as pool:
+        for result, seed_runs in pool.map(_program_job, jobs):
+            gens[result.game].append(result)
+            if result.valid:
+                runs[result.code_path] = seed_runs
+    for game, results in gens.items():
+        print(f"  {game}: {sum(result.valid for result in results)}/{len(results)} valid", flush=True)
+    return gens, runs
+
+
 def tune_all(gens: dict[str, list[GenResult]], cfg: dict) -> dict[str, list[dict]]:
     """Tune every valid program with every seed; return runs keyed by program path."""
+    workers = resolve_workers(cfg.get("workers"), (cfg["tuner_kwargs"] or {}).get("n_jobs", 1))
     kwargs_json = json.dumps(cfg["tuner_kwargs"] or {}, sort_keys=True)  # hashable job key
     keys = [
         (game, r.code_path, cfg["tuner"], cfg["budget"], seed, kwargs_json, cfg["max_repair_frac"])
@@ -88,15 +205,14 @@ def tune_all(gens: dict[str, list[GenResult]], cfg: dict) -> dict[str, list[dict
         for seed in range(cfg["seeds"])
     ]
     runs: dict[str, list[dict]] = {}
-    if cfg["workers"] > 1 and len(keys) > 1:
-        with ProcessPoolExecutor(max_workers=min(cfg["workers"], len(keys))) as pool:
+    if workers > 1 and len(keys) > 1:
+        with ProcessPoolExecutor(max_workers=min(workers, len(keys))) as pool:
             done = list(pool.map(_tune_job, keys))
     else:  # in-process: no spawn cost for small runs and tests
         done = [_tune_job(k) for k in keys]
     for key, s in done:
         runs.setdefault(key[1], []).append({"seed": key[4], **s})
-        tag = s.get("error") or f"expl_tuned_norm={s['expl_tuned_normalized']:.4f}"
-        print(f"  tuned {key[0]} {Path(key[1]).name} s{key[4]}: {tag}", flush=True)
+        _print_tuning_result(key, s)
     return runs
 
 
@@ -337,21 +453,26 @@ def _jsonable(x):
 
 def run_e1(cfg: dict, client, out_dir: str | Path | None = None) -> dict:
     """Run E1 with an already-built client; write report.md/.json and return the report."""
-    cfg = {**DEFAULTS, **cfg}
+    cfg = _resolve_config(cfg)
+    if cfg["pipeline"]:
+        validate_pipeline_client(cfg, client)
     slug = slugify(client.name)
     out = Path(out_dir) if out_dir is not None else Path(cfg["out"]) / slug
     start = time.perf_counter()
 
-    gens: dict[str, list[GenResult]] = {}
-    for game in cfg["games"]:
-        print(f"generating {cfg['n_samples']} programs for {game}", flush=True)
-        gen_dir = Path(cfg["gen_dir"]) / slug / game
-        gens[game] = generate_many(client, game, cfg["n_samples"], gen_dir, cfg["workers"], cfg["max_attempts"])
-        n_ok = sum(r.valid for r in gens[game])
-        n_comp = sum(r.compliant for r in gens[game])
-        print(f"  {game}: {n_ok}/{len(gens[game])} valid, {n_comp} compliant", flush=True)
-
-    runs = tune_all(gens, cfg)
+    if cfg["pipeline"]:
+        destinations = {game: Path(cfg["gen_dir"]) / slug / game for game in cfg["games"]}
+        gens, runs = generate_and_tune(client, cfg, destinations, cfg["n_samples"])
+    else:
+        gens: dict[str, list[GenResult]] = {}
+        for game in cfg["games"]:
+            print(f"generating {cfg['n_samples']} programs for {game}", flush=True)
+            gen_dir = Path(cfg["gen_dir"]) / slug / game
+            gens[game] = generate_many(client, game, cfg["n_samples"], gen_dir, cfg["llm_workers"], cfg["max_attempts"])
+            n_ok = sum(r.valid for r in gens[game])
+            n_comp = sum(r.compliant for r in gens[game])
+            print(f"  {game}: {n_ok}/{len(gens[game])} valid, {n_comp} compliant", flush=True)
+        runs = tune_all(gens, cfg)
     per_game = {g: aggregate_game(g, rs, runs) for g, rs in gens.items()}
     decision = go_no_go(per_game)
 

@@ -1,0 +1,16 @@
+schema_version: 1
+name: rejected_memory
+games: [leduc]
+common:
+  n_starts: 8
+  rounds: 5
+  patience: 6
+  budget: 3000
+  seeds: 2
+  tuner: cma
+  tuner_kwargs: {n_jobs: 1}
+  max_attempts: 3
+  k_leaks: 8
+baseline: {arms: [full, tune_score], revise_memory: 0, edit_mode: full}
+variant: {arms: [full], revise_memory: 3, edit_mode: full}
+comparison: {baseline_arm: full, variant_arm: full}

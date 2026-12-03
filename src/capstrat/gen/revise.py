@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from capstrat.eval import uniform_exploitability
+from capstrat.eval.leaks import LeakReport
 from capstrat.games.base import GameAdapter
 from capstrat.gen.generate import (
     DEFAULT_MAX_ATTEMPTS,
@@ -149,6 +150,55 @@ _NOTUNE_NOTE = (
 )
 
 
+_TARGETED_USER_TEMPLATE = _USER_TEMPLATE.partition("# Your task\n")[0] + """\
+# Your task
+
+Make the smallest structural change needed to address ONLY the single target \
+decision above. Preserve unrelated logic, branches, helpers, comments, and \
+parameters. Change parameter definitions or add a parameter only when needed \
+for this targeted fix; keep every tunable number in PARAMS and read it from \
+theta. Do not redesign other parts of the strategy. {tune_note}
+
+If rejected-revision history is shown, use it to avoid repeating failed changes \
+to this target; it does not broaden the scope of this edit.
+
+Reply with the complete revised program in exactly one ```python block, \
+including all unchanged code. Do not return a patch or an excerpt.
+"""
+
+
+def targeted_leak_text(report: LeakReport, min_value: float = 1e-6) -> str:
+    """Render one target in the report's canonical global order, across seats.
+
+    Reports rank by rounded fix gain, rounded lost value, reach and situation;
+    exact ties retain their deterministic traversal order. Preserve that order
+    rather than applying a second ranking rule here. The lost-value cutoff is
+    the same as LeakReport.to_text. Empty feedback cannot support a targeted edit.
+    """
+    leak = next((leak for leak in report.leaks if leak.value_lost > min_value), None)
+    if leak is None:
+        raise ValueError("no target leak exceeds the lost-value cutoff")
+    dist = ", ".join(f"{action}: {probability:.2f}" for action, probability in leak.policy.items())
+    values = ", ".join(f"{action}: {value:+.3f}" for action, value in leak.action_values.items())
+    lines = [
+        f"Exploitability: {report.exploitability:.4f} per hand, averaged over the two seats "
+        f"(normalized: {report.normalized:.4f} of the uniform-random policy's {report.uniform_exploitability:.4f}).",
+        f"A best-responding opponent wins {report.br_values[0]:.4f} per hand when your program is player 0 "
+        f"and {report.br_values[1]:.4f} per hand when it is player 1.",
+        "",
+        "Single target decision, selected from the global leak ranking across both seats. "
+        "'reached' is its frequency when playing that seat; 'value if' is your payoff from there against "
+        "the current best response; 'lost' is payoff given up per hand in that seat. "
+        "A reported 'fix' gain includes the opponent re-adapting after only this decision changes.",
+        f"1. player {leak.seat}, {leak.situation}; reached {100 * leak.reach:.2f}%; you play {{{dist}}}; "
+        f"value if {{{values}}}; best: {leak.best_action!r}; lost {leak.value_lost:.4f}",
+    ]
+    if leak.fix_gain is not None and leak.fix_gain > min_value and leak.fix_policy is not None:
+        fix = ", ".join(f"{action}: {probability:.2f}" for action, probability in leak.fix_policy.items())
+        lines[-1] += f"; fix {{{fix}}} gains {leak.fix_gain:.4f}"
+    return "\n".join(lines)
+
+
 def build_revise_prompt(
     adapter: GameAdapter,
     source: str,
@@ -158,12 +208,21 @@ def build_revise_prompt(
     *,
     tuned: bool,
     leak_text: str | None = None,
+    memory_text: str | None = None,
+    edit_mode: str = "full",
 ) -> tuple[str, str]:
     """Return (system, user) for revising `source` evaluated at `theta`.
 
     `leak_text` (a LeakReport.to_text()) is included only when given; score-only
-    arms pass None and see nothing beyond the exploitability number.
+    arms pass None and see nothing beyond the exploitability number unless
+    rejected-revision memory is explicitly enabled. Empty memory leaves the
+    original prompt byte-for-byte unchanged, including its cache identity.
+    Targeted mode requires tuned feedback for exactly one selected leak.
     """
+    if edit_mode not in ("full", "targeted"):
+        raise ValueError("edit_mode must be 'full' or 'targeted'")
+    if edit_mode == "targeted" and (not tuned or not leak_text or not leak_text.strip()):
+        raise ValueError("targeted edits require tuned feedback for one target leak")
     norm = exploitability / uniform_exploitability(adapter)
     feedback = ""
     if leak_text is not None:
@@ -172,7 +231,10 @@ def build_revise_prompt(
             "The opponent below plays the best response to your current program (at the PARAMS values shown).\n\n"
             f"{leak_text.strip()}\n"
         )
-    user = _USER_TEMPLATE.format(
+    if memory_text:
+        feedback += memory_text
+    template = _USER_TEMPLATE if edit_mode == "full" else _TARGETED_USER_TEMPLATE
+    user = template.format(
         rules=adapter.rules_text.strip("\n"),
         theta_note=_THETA_TUNED if tuned else _THETA_UNTUNED,
         code=with_theta(source, params, theta).strip("\n"),
@@ -200,10 +262,15 @@ def revise_program(
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     check: Callable[[str], CheckResult] | None = None,
     max_tokens: int = 16000,
+    memory_text: str | None = None,
+    edit_mode: str = "full",
 ) -> GenResult:
     """Ask for a revision, check it (contract-only retries) and save out_dir/<stem>.{py,json}. Never raises."""
     check = check or (lambda code: check_program(code, adapter))
-    system, user = build_revise_prompt(adapter, source, params, theta, exploitability, tuned=tuned, leak_text=leak_text)
+    system, user = build_revise_prompt(
+        adapter, source, params, theta, exploitability, tuned=tuned, leak_text=leak_text,
+        memory_text=memory_text, edit_mode=edit_mode,
+    )
     res = GenResult(
         game=adapter.name,
         client=getattr(client, "name", type(client).__name__),

@@ -87,10 +87,21 @@ class Search:
     def _evaluate(self, theta: dict[str, float]) -> float:
         if self.remaining <= 0:
             raise RuntimeError("evaluation budget exhausted")  # tuner bug: callers check `remaining`
-        value = float(self.objective(dict(theta)))
+        return self.record(theta, self.objective(dict(theta)))
+
+    def record(self, theta: dict[str, float], value: float) -> float:
+        """Record one completed evaluation in proposal order.
+
+        Parallel tuners evaluate copies of theta in workers and call this only
+        in the parent, so history order and tie-breaking do not depend on which
+        worker finishes first.
+        """
+        if self.remaining <= 0:
+            raise RuntimeError("evaluation budget exhausted")
+        value = float(value)
         if not math.isfinite(value):
             value = math.inf  # nan breaks ranking; treat all failures as worst
-        self.history.append({"theta": theta, "value": value})
+        self.history.append({"theta": dict(theta), "value": value})
         # Strict < keeps x0 as the incumbent on ties, so best_value <= value(x0).
         if self.best_theta is None or value < self.best_value:
             self.best_theta, self.best_value = dict(theta), value

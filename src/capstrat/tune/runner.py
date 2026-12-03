@@ -25,6 +25,31 @@ PROGRAMS_DIR = ROOT / "programs"
 DEFAULT_MAX_REPAIR_FRAC = 0.05
 
 
+class ProgramObjective:
+    """Picklable objective; each process loads its own program and game cache.
+
+    Preserve the source snapshot rather than a filename that could change
+    while workers start. Loaded programs contain dynamic policy functions and
+    main-thread timeout state, so only the description crosses process bounds.
+    """
+
+    def __init__(self, game: str, source: str, max_repair_frac: float | None = DEFAULT_MAX_REPAIR_FRAC):
+        self.game = game
+        self.source = source
+        self.max_repair_frac = max_repair_frac
+        self._adapter = None
+        self._program = None
+
+    def __reduce__(self):
+        return type(self), (self.game, self.source, self.max_repair_frac)
+
+    def __call__(self, theta: dict[str, float]) -> float:
+        if self._program is None:
+            self._adapter = get_adapter(self.game)
+            self._program = load_program(self.source, self.game)
+        return evaluate(self._adapter, self._program, theta, max_repair_frac=self.max_repair_frac).exploitability
+
+
 def resolve_program(game: str, program: str) -> Path:
     """Accept a path, or a bare name looked up in programs/<game>/."""
     path = Path(program)
@@ -65,8 +90,10 @@ def run_one(
     uniform = uniform_exploitability(adapter)
     theta0 = prog.init_theta()
 
-    def objective(theta: dict[str, float]) -> float:
-        return evaluate(adapter, prog, theta, max_repair_frac=max_repair_frac).exploitability
+    objective = ProgramObjective(game, prog.source, max_repair_frac)
+    # Reuse the already loaded objects in the parent; __reduce__ omits them
+    # when the objective is sent to scoring workers.
+    objective._adapter, objective._program = adapter, prog
 
     start = time.perf_counter()
     result = run_tuner(tuner, objective, prog.params, budget, seed, x0=theta0, **tuner_kwargs)

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import statistics
 import sys
 import time
@@ -24,6 +23,7 @@ from run_tune import PROGRAMS_DIR, git_commit, run_one
 
 from capstrat.eval import uniform_exploitability
 from capstrat.games import get_adapter
+from capstrat.resources import resolve_workers
 
 GAMES = ("kuhn", "leduc")
 # "Richest" means most expressive structure, not most params: in Kuhn the
@@ -65,9 +65,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seeds", type=int, help="seeds per program (default 5, quick 2)")
     p.add_argument("--compare-seeds", type=int, help="seeds per tuner in the comparison (default 3, quick 2)")
     p.add_argument("--budget", type=int, help="evaluations per run (default 1000, quick 100)")
-    p.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
+    p.add_argument("--workers", type=int, help="tuning processes (default: available CPUs minus one)")
     p.add_argument("--out", default="results/")
     args = p.parse_args(argv)
+    args.workers = resolve_workers(args.workers)
 
     seeds = args.seeds or (2 if args.quick else 5)
     compare_seeds = args.compare_seeds or (2 if args.quick else 3)
@@ -84,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(keys)} runs, budget {budget}, {args.workers} workers", flush=True)
     start = time.perf_counter()
     results: dict[tuple, dict] = {}
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+    with ProcessPoolExecutor(max_workers=min(args.workers, len(keys))) as pool:
         for key, s in pool.map(_job, keys):
             results[key] = s
             print(f"  {key[0]:6s} {key[1]:24s} {key[2]:6s} s{key[3]}  {fmt(s['expl_tuned'])}  {s['wall_time_s']:.1f}s", flush=True)

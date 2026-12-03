@@ -276,8 +276,10 @@ def test_rounds_zero_matches_e1(tmp_path, scripts):
     cfg = {"games": ["kuhn"], "tuner": "cma", "budget": 30, "seeds": 2, "workers": 1, "cfr_cache": str(tmp_path / "ref.json")}
     progs = [KUHN_SOFT, KUHN_DET]
     e1 = run_e1.run_e1({**cfg, "n_samples": 2, "gen_dir": str(tmp_path / "gen")}, Stub(reply_fn=_by_index(progs)), tmp_path / "e1")
+    provenance = {"model_id": "test/model", "model_revision": "abc123", "quantization": "none", "server_version": "test"}
     exp = run_experiment.run_experiment(
-        {**cfg, "n_starts": 2, "rounds": 0, "llm_workers": 2}, Stub(reply_fn=_by_index(progs)), tmp_path / "exp"
+        {**cfg, "n_starts": 2, "rounds": 0, "llm_workers": 2, "provenance": provenance},
+        Stub(reply_fn=_by_index(progs)), tmp_path / "exp"
     )
     keys = ("sample_index", "valid", "expl_llm_norm", "expl_star_best_norm", "expl_star_median_norm", "param_gap_frac", "theta_star")
     a = [{k: r.get(k) for k in keys} for r in e1["games"]["kuhn"]["programs"]]
@@ -285,6 +287,9 @@ def test_rounds_zero_matches_e1(tmp_path, scripts):
     assert a == b and a[0]["expl_star_best_norm"] is not None
     assert exp["outer"] == {} and (tmp_path / "exp" / "report.md").exists()
     assert "Round 0 (E1 gap table)" in (tmp_path / "exp" / "report.md").read_text()
+    saved = json.loads((tmp_path / "exp" / "report.json").read_text())
+    assert saved["meta"]["config"]["provenance"] == provenance
+    assert '"model_revision": "abc123"' in (tmp_path / "exp" / "report.md").read_text()
 
 
 def test_runner_with_rounds_writes_report_and_plot(tmp_path, scripts):

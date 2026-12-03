@@ -20,6 +20,7 @@ from capstrat.llm import (
     LLMResponse,
     Message,
     OpenAICompatClient,
+    client_kind_is_paid,
     make_client,
 )
 from capstrat.llm.anthropic_client import FALLBACK_BETA, cost_usd
@@ -30,7 +31,7 @@ MSGS = [Message("user", "Write a Kuhn poker policy.")]
 @pytest.fixture(autouse=True)
 def _no_real_keys(monkeypatch):
     # Guard against a stray real key ever being picked up by a test.
-    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY", "OLLAMA_API_KEY"):
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY", "OLLAMA_API_KEY", "VLLM_API_KEY"):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -367,6 +368,92 @@ def test_openrouter_wire_request_through_real_sdk(monkeypatch):
     assert (r.provider, r.cost_usd) == ("Together", 0.5)
 
 
+def test_generic_client_wire_request_and_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("VLLM_API_KEY", "test-local-key")
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx2.Response(200, json=_completion(model="local-model").model_dump())
+
+    real_openai = openai.OpenAI
+
+    def openai_with_mock_transport(**kwargs):
+        return real_openai(
+            **kwargs, max_retries=0, http_client=openai.DefaultHttpxClient(transport=httpx2.MockTransport(handler))
+        )
+
+    monkeypatch.setattr(openai, "OpenAI", openai_with_mock_transport)
+    cfg = {
+        "client": "openai_compat", "base_url": "http://localhost:8000/v1", "model": "local-model",
+        "api_key_env": "VLLM_API_KEY", "strict_context": True, "paid": False,
+        "extra_body": {"temperature": 0.2}, "max_cost_usd": 0.5,
+    }
+    client = make_client(cfg, cache_dir=tmp_path / "cache", log_path=tmp_path / "calls.jsonl")
+    monkeypatch.setattr(client.inner, "_fetch_ps", lambda: pytest.fail("generic endpoints must not call /api/ps"))
+    assert client.inner.server_context_length() is None
+    first = client.generate("sys", MSGS, max_tokens=512, sample_index=2)
+    assert client.generate("sys", MSGS, max_tokens=512, sample_index=2).cached
+    assert len(requests) == 1
+    request = requests[0]
+    assert str(request.url) == "http://localhost:8000/v1/chat/completions"
+    assert request.headers["authorization"] == "Bearer test-local-key"
+    assert "x-openrouter-metadata" not in request.headers
+    assert json.loads(request.content) == {
+        "model": "local-model", "max_tokens": 512, "temperature": 0.2,
+        "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": MSGS[0].content}],
+    }
+    assert (first.text, first.model, first.provider, first.input_tokens, first.output_tokens) == (
+        "hello", "local-model", "openai_compat", 100, 20
+    )
+    assert client.max_cost_usd == 0.5
+    assert client.inner.is_paid is False and first.cost_usd == 0.0
+    assert cfg["paid"] is False  # factory did not mutate the caller's config
+    logs = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert [line["cached"] for line in logs] == [False, True]
+    assert "test-local-key" not in (tmp_path / "calls.jsonl").read_text()
+
+
+@pytest.mark.parametrize("status, message, body", [
+    (400, "This model's maximum context length is 32768 tokens. You requested 40000 tokens.", None),
+    (400, "Invalid request", {"error": {"code": "context_length_exceeded"}}),
+    (413, "Input too long", None),
+    (422, "Request exceeds max_model_len", None),
+])
+def test_generic_context_length_errors_are_actionable(status, message, body):
+    request = httpx2.Request("POST", "http://localhost:8000/v1/chat/completions")
+    error_cls = openai.BadRequestError if status == 400 else openai.APIStatusError
+    error = error_cls(message, response=httpx2.Response(status, request=request), body=body)
+    client = make_client({
+        "client": "openai_compat", "base_url": "http://localhost:8000/v1", "model": "local-model",
+        "api_key_env": "VLLM_API_KEY",
+    })
+    client._client = _fake_openai(error=error)
+    with pytest.raises(LLMError, match="context length exceeded") as caught:
+        client.generate("sys", MSGS)
+    assert message in str(caught.value)
+    assert "max_tokens" in str(caught.value) and "--max-model-len" in str(caught.value)
+    assert str(status) in str(caught.value)
+    assert caught.value.__cause__ is error
+
+
+def test_generic_missing_key_and_unrelated_bad_request():
+    client = make_client({
+        "client": "openai_compat", "base_url": "http://localhost:8000/v1", "model": "local-model",
+        "api_key_env": "VLLM_API_KEY",
+    })
+    with pytest.raises(LLMError, match="VLLM_API_KEY is not set"):
+        client.generate("sys", MSGS)
+    request = httpx2.Request("POST", "http://localhost:8000/v1/chat/completions")
+    error = openai.BadRequestError(
+        "unsupported temperature", response=httpx2.Response(400, request=request), body=None
+    )
+    client._client = _fake_openai(error=error)
+    with pytest.raises(LLMError, match="bad request .400.: unsupported temperature") as caught:
+        client.generate("sys", MSGS)
+    assert "context" not in str(caught.value)
+
+
 # --------------------------------------------------------------------------- Fake
 
 
@@ -462,6 +549,52 @@ def test_make_client_kinds(tmp_path):
 
     with pytest.raises(ValueError):
         make_client({"client": "nope"})
+
+
+@pytest.mark.parametrize("base_url, paid", [
+    ("http://localhost:8000/v1", False),
+    ("http://127.0.0.1:8000/v1", False),
+    ("http://[::1]:8000/v1", False),
+    ("https://api.example.com/v1", True),
+    ("http://gpu-lab:8000/v1", True),
+    ("http://192.168.1.2:8000/v1", True),
+    ("http://localhost@api.example.com/v1", True),
+    ("http://localhost.example.com/v1", True),
+    ("http://[invalid", True),
+])
+def test_generic_client_paid_default_and_overrides(base_url, paid):
+    cfg = {"client": "openai_compat", "base_url": base_url}
+    assert client_kind_is_paid(cfg) is paid
+    assert client_kind_is_paid({**cfg, "paid": False}) is False
+    assert client_kind_is_paid({**cfg, "paid": True}) is True
+
+
+def test_generic_paid_setting_validation_and_cache_identity(tmp_path):
+    cfg = {
+        "client": "openai_compat", "base_url": "http://localhost:8000/v1", "model": "local-model",
+        "api_key_env": "VLLM_API_KEY",
+    }
+    for bad in ("false", 0, None):
+        with pytest.raises(ValueError, match="paid must be a boolean"):
+            make_client({**cfg, "paid": bad})
+    default = make_client(cfg, cache_dir=tmp_path)
+    paid = make_client({**cfg, "paid": True}, cache_dir=tmp_path)
+    assert default.inner.is_paid is False and paid.inner.is_paid is True
+    paid.inner._client = _fake_openai(_completion())
+    assert paid.inner.generate("s", MSGS).cost_usd is None  # no invented remote pricing
+    assert default.cache_key("s", MSGS, 100, 0) == paid.cache_key("s", MSGS, 100, 0)
+    assert default.inner.cache_key_fields() == {
+        "model": "local-model", "base_url": "http://localhost:8000/v1", "provider_order": None, "extra_body": None,
+    }
+    for field, value in (("model", "other-model"), ("base_url", "http://localhost:8001/v1")):
+        changed = make_client({**cfg, field: value}, cache_dir=tmp_path)
+        assert default.cache_key("s", MSGS, 100, 0) != changed.cache_key("s", MSGS, 100, 0)
+
+
+@pytest.mark.parametrize("kind, paid", [("anthropic", True), ("openrouter", True), ("ollama", False), ("fake", False)])
+def test_existing_client_paid_classification_unchanged(kind, paid):
+    assert client_kind_is_paid({"client": kind}) is paid
+    assert client_kind_is_paid({"client": kind, "paid": not paid}) is paid
 
 
 class _PricedClient(LLMClient):

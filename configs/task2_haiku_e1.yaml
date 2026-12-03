@@ -1,0 +1,56 @@
+# Task 2: Claude E1, run with current repository code only.
+# Account access, returned model ID, and smoke billing verified on 2026-10-23 UTC.
+# Preview: uv run python scripts/run_experiment.py --config configs/task2_haiku_e1.yaml --dry-run
+# Complete the existing two-program Task 0 Haiku smoke first.
+# Ordinary full-run spending threshold; smoke spend is reported separately.
+# User relaxed the penny-exact combined limit after the $0.0091 smoke.
+# Concurrent requests already in flight may overshoot the client threshold.
+client:
+  client: anthropic
+  model: claude-haiku-5-5
+  effort: high
+  max_cost_usd: 1.50
+games: [leduc, liars_dice, goofspiel]
+n_starts: 20
+rounds: 0
+arms: [full]
+tuner: cma
+budget: 3000
+seeds: 5
+tuner_kwargs: {n_jobs: 1}
+workers: 127
+llm_workers: 8
+pipeline: true  # Each process generates, audits, and tunes one program.
+max_tokens: 16000
+max_tokens_revise: 32000
+max_attempts: 3
+max_repair_frac: 0.05
+revise_memory: 0
+edit_mode: full
+out: results/task2_claude/e1
+cache_dir: results/llm_cache
+log_path: results/task2_claude/e1_calls.jsonl
+cfr_cache: results/cfr_cache/reference.json
+provenance:
+  task: Task 2 Claude E1; 20 programs per game, 3000 evaluations, five seeds
+  execution_policy: current repository implementation only
+  requested_model_id: claude-haiku-5-5
+  public_model_id_status: verified in official model overview on 2026-10-23 UTC
+  account_model_access: verified via authenticated models.retrieve on 2026-10-23 UTC
+  pricing_status: official short-prompt rates verified on 2026-10-23 UTC
+  pricing_input_usd_per_million: 0.10
+  pricing_output_usd_per_million: 0.50
+  pricing_prompt_token_limit_for_these_rates: 100000
+  pricing_above_limit_input_usd_per_million: 0.50
+  pricing_above_limit_output_usd_per_million: 2.50
+  returned_model_cost_status: smoke returned claude-haiku-5-5 with verified token costs
+  official_sources:
+    - https://platform.claude.com/docs/en/models/overview
+    - https://platform.claude.com/docs/en/about-claude/pricing
+  thinking: adaptive
+  effort: high
+  budget_policy: ordinary full-run threshold; smoke spend reported separately
+  smoke_actual_cost_usd: 0.0090607
+  smoke_stage_cap_usd: 0.25
+  smoke_config: configs/task0_haiku_smoke.yaml
+  shared_cache: results/llm_cache

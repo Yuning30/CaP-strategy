@@ -1,0 +1,17 @@
+# Task 0: two-program E1 smoke on the lab server.
+# Preview first: uv run python scripts/run_experiment.py --config configs/task0_haiku_smoke.yaml --dry-run
+# Then run:     uv run python scripts/run_experiment.py --config configs/task0_haiku_smoke.yaml --yes
+client:
+  client: anthropic
+  model: claude-haiku-5-5
+  effort: high
+  max_cost_usd: 0.25
+games: [leduc]
+n_starts: 2
+rounds: 0
+tuner: cma
+budget: 3000
+seeds: 1
+workers: 2
+llm_workers: 2
+out: results/task0/haiku

@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat endpoints: OpenRouter and local Ollama.
+"""OpenAI-compatible chat endpoints: OpenRouter, Ollama, and generic servers (vLLM).
 
 OpenRouter specifics (https://openrouter.ai/docs/features/provider-routing,
 https://openrouter.ai/docs/use-cases/usage-accounting,
@@ -14,6 +14,7 @@ https://openrouter.ai/docs/api-reference/chat-completion):
 from __future__ import annotations
 
 import json
+import math
 import os
 import urllib.request
 import warnings
@@ -21,7 +22,7 @@ from typing import Any
 
 import openai
 
-from capstrat.llm.base import LLMClient, LLMError, LLMResponse, Message
+from capstrat.llm.base import LLMClient, LLMError, LLMResponse, Message, SpendCapError
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_KEY_ENV = "OPENROUTER_API_KEY"
@@ -47,7 +48,14 @@ class OpenAICompatClient(LLMClient):
         default_api_key: str | None = None,
         client: Any | None = None,
         strict_context: bool = False,
+        input_price_per_million: float | None = None,
+        output_price_per_million: float | None = None,
     ):
+        if (input_price_per_million is None) != (output_price_per_million is None):
+            raise ValueError("input_price_per_million and output_price_per_million must be configured together")
+        self.input_price_per_million = _price(input_price_per_million, "input_price_per_million")
+        self.output_price_per_million = _price(output_price_per_million, "output_price_per_million")
+        self._accounting_failure: str | None = None
         self.model = model
         # Ollama only: fail (instead of warn) when the server's context window
         # cannot hold the prompt plus a program (see _check_context).
@@ -61,6 +69,9 @@ class OpenAICompatClient(LLMClient):
         # params by default so the provider's own defaults apply.
         self.extra_body = dict(extra_body) if extra_body else None
         self.kind = kind  # "openrouter", "ollama" or generic; also the fallback provider label
+        # make_client refines this for generic endpoints using the URL and paid
+        # override. Direct construction defaults to paid unless it is Ollama.
+        self.is_paid = kind != "ollama"
         self.name = name or f"{kind}:{model}"
         self._default_api_key = default_api_key
         self._client = client  # built lazily so a missing key only fails on use
@@ -110,6 +121,9 @@ class OpenAICompatClient(LLMClient):
         return self.kind == "openrouter"
 
     def cache_key_fields(self) -> dict:
+        # Prices affect accounting, not the requested completion. Cached replies
+        # keep their historical cost and cost basis; changing rates never rebills
+        # or reprices them.
         return {
             "model": self.model,
             "base_url": self.base_url,
@@ -162,6 +176,8 @@ class OpenAICompatClient(LLMClient):
 
     def server_context_length(self) -> int | None:
         """Context window the Ollama server runs this model with, if it is loaded (cached once known)."""
+        if self.kind != "ollama":
+            return None
         if self._context_length is None:
             ps = self._fetch_ps() or {}
             for m in ps.get("models", []):
@@ -197,6 +213,13 @@ class OpenAICompatClient(LLMClient):
             )
 
     def generate(self, system: str, messages: list[Message], *, max_tokens: int = 16000) -> LLMResponse:
+        if self._accounting_failure is not None:
+            # No response on this exception: the first unaccountable response was
+            # already logged, and repeating it would count its usage twice.
+            raise SpendCapError(
+                f"{self.name}: accounting unavailable after an earlier response: "
+                f"{self._accounting_failure}; no further uncached calls on this client"
+            )
         kwargs = self.request_kwargs(system, messages, max_tokens)
         if self.kind == "ollama":
             self._check_context(system, messages)
@@ -206,11 +229,17 @@ class OpenAICompatClient(LLMClient):
             raise LLMError(f"{self.name}: authentication failed (401)") from e
         except openai.NotFoundError as e:
             raise LLMError(f"{self.name}: model or endpoint not found (404): {e.message}") from e
-        except openai.BadRequestError as e:
-            raise LLMError(f"{self.name}: bad request (400): {e.message}") from e
         except openai.RateLimitError as e:
             raise LLMError(f"{self.name}: rate limited (429) after SDK retries") from e
         except openai.APIStatusError as e:
+            if self.kind == "openai_compat" and _is_context_length_error(e):
+                raise LLMError(
+                    f"{self.name}: context length exceeded at {self.base_url} ({e.status_code}): {e.message}; "
+                    "reduce the prompt or max_tokens, or increase the server's context limit "
+                    "if the model supports it (vLLM: --max-model-len)"
+                ) from e
+            if isinstance(e, openai.BadRequestError):
+                raise LLMError(f"{self.name}: bad request (400): {e.message}") from e
             raise LLMError(f"{self.name}: API error ({e.status_code}) after SDK retries: {e.message}") from e
         except openai.APITimeoutError as e:
             raise LLMError(f"{self.name}: request timed out after SDK retries") from e
@@ -224,30 +253,87 @@ class OpenAICompatClient(LLMClient):
         return response
 
     def _to_response(self, completion: Any) -> LLMResponse:
+        priced = self.input_price_per_million is not None
         # OpenRouter can report upstream failures inside a 200 body.
         error = _extra(completion, "error")
-        if error:
+        if error and not priced:
             raise LLMError(f"{self.name}: provider error: {error}")
         choices = getattr(completion, "choices", None) or []
-        if not choices:
+        if not choices and not priced:
             raise LLMError(f"{self.name}: response had no choices")
-        choice = choices[0]
-        text = (choice.message.content if choice.message is not None else None) or ""
+        choice = choices[0] if choices else None
+        message = getattr(choice, "message", None)
+        text = (message.content if message is not None else None) or ""
         usage = getattr(completion, "usage", None)
-        cost = _extra(usage, "cost") if usage is not None else None
+        raw = {"id": getattr(completion, "id", None)}
+        accounting_error = None
+        if priced:
+            cost, basis, accounting_error = self._priced_cost(usage)
+            raw.update(
+                cost_basis=basis,
+                configured_prices_per_million={
+                    "input": self.input_price_per_million,
+                    "output": self.output_price_per_million,
+                },
+            )
+            if accounting_error:
+                raw["accounting_error"] = accounting_error
+            input_tokens = _token_count(_extra(usage, "prompt_tokens")) or 0
+            output_tokens = _token_count(_extra(usage, "completion_tokens")) or 0
+        else:
+            # Preserve the historical behavior unless prices were opted into.
+            cost = _extra(usage, "cost") if usage is not None else None
+            if cost is None and self.kind == "openai_compat" and not self.is_paid:
+                cost = 0.0  # a known free server; remote prices remain unknown
+            input_tokens = (usage.prompt_tokens or 0) if usage is not None else 0
+            output_tokens = (usage.completion_tokens or 0) if usage is not None else 0
         response = LLMResponse(
             text=text,
             model=getattr(completion, "model", None) or self.model,
             provider=self._serving_provider(completion) or self.kind,
-            input_tokens=(usage.prompt_tokens or 0) if usage is not None else 0,
-            output_tokens=(usage.completion_tokens or 0) if usage is not None else 0,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             cost_usd=float(cost) if cost is not None else None,
-            stop_reason=choice.finish_reason,
-            raw={"id": getattr(completion, "id", None)},
+            stop_reason=getattr(choice, "finish_reason", None),
+            raw=raw,
         )
+        if accounting_error:
+            self._accounting_failure = accounting_error
+            raise LLMError(f"{self.name}: accounting error: {accounting_error}", response)
+        if error:
+            raise LLMError(f"{self.name}: provider error: {error}", response)
+        if not choices:
+            raise LLMError(f"{self.name}: response had no choices", response)
         if not text.strip():  # billed anyway (e.g. reasoning used up max_tokens)
             raise LLMError(f"{self.name}: empty content (finish_reason={choice.finish_reason})", response)
         return response
+
+    def _priced_cost(self, usage: Any) -> tuple[float | None, str, str | None]:
+        """Account from provider cost first, or explicit rates and observed usage.
+
+        A flat token estimate does not model discounts, cache tiers or extra fees.
+        Providers' reported costs take precedence. Unknown cost stops subsequent
+        uncached calls instead of silently making a configured cap ineffective.
+        """
+        reported = _extra(usage, "cost")
+        if reported is not None:
+            try:
+                return _price(reported, "usage.cost"), "provider_reported", None
+            except ValueError:
+                return None, "unknown", "usage.cost must be finite and nonnegative"
+        if not self.is_paid:
+            return 0.0, "free_endpoint", None
+        incoming = _token_count(_extra(usage, "prompt_tokens"))
+        outgoing = _token_count(_extra(usage, "completion_tokens"))
+        if incoming is None or outgoing is None:
+            return None, "unknown", "missing or invalid prompt_tokens/completion_tokens for configured token prices"
+        try:
+            cost = (incoming * self.input_price_per_million + outgoing * self.output_price_per_million) / 1e6
+            if math.isfinite(cost):
+                return cost, "configured_token_prices", None
+        except OverflowError:
+            pass
+        return None, "unknown", "configured token prices and reported usage produced a non-finite cost"
 
     def _serving_provider(self, completion: Any) -> str | None:
         if not self.is_openrouter:
@@ -267,6 +353,33 @@ class OpenAICompatClient(LLMClient):
         if attempts and isinstance(attempts[-1], dict) and attempts[-1].get("provider"):
             return attempts[-1]["provider"]
         return None
+
+
+def _price(value: Any, field: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            value = float(value)
+            if math.isfinite(value) and value >= 0:
+                return value
+        except OverflowError:
+            pass
+    raise ValueError(f"{field} must be a finite nonnegative number")
+
+
+def _token_count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _is_context_length_error(error: openai.APIStatusError) -> bool:
+    # Providers use different status codes and may put a machine-readable code
+    # only in the body. Keep unrelated validation errors on the normal path.
+    detail = f"{error.message} {error.body}".lower().replace("_", " ").replace("-", " ")
+    return any(phrase in detail for phrase in (
+        "context length", "context window", "max model len", "maximum model length",
+        "maximum sequence length", "prompt too long", "input too long",
+    ))
 
 
 def _extra(obj: Any, key: str) -> Any:

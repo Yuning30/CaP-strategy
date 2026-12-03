@@ -33,9 +33,10 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
-from run_e1 import _stats, aggregate_game, go_no_go, tune_all
+from run_e1 import _stats, aggregate_game, generate_and_tune, go_no_go, tune_all, validate_pipeline_client
 from run_tune import DEFAULT_MAX_REPAIR_FRAC, git_commit
 
+from capstrat.resources import resolve_workers
 from capstrat.eval import uniform_exploitability
 from capstrat.eval.reference import REFERENCE_ITERATIONS, cfr_plus_reference
 from capstrat.games import get_adapter
@@ -70,18 +71,22 @@ DEFAULTS = {
     "tuner_kwargs": {},
     "budget": 1000,
     "seeds": 1,
-    "workers": 8,  # tuning processes
+    "workers": None,  # tuning processes
     "llm_workers": 4,  # concurrent chains / generation threads
+    "pipeline": False,  # overlap finalized start generation with round-zero tuning
     "max_attempts": DEFAULT_MAX_ATTEMPTS,
     "max_tokens": 16000,  # per generation call (first drafts, best_of_n)
     "max_tokens_revise": 32000,  # per revision call; thinking must not exhaust it
     "max_repair_frac": DEFAULT_MAX_REPAIR_FRAC,
     "k_leaks": 8,
+    "revise_memory": 0,  # last k rejected tuned revisions shown to full/tune_score
+    "edit_mode": "full",  # targeted asks the full arm to fix only its top leak
     "cache_dir": "results/llm_cache",
     "log_path": "results/llm_logs/calls.jsonl",
     "start_programs_dir": None,  # a dir of sample_XXX.py, or one with a <game>/ subdir per game
     "cfr_cache": "results/cfr_cache/reference.json",
     "out": "results/experiments",
+    "provenance": {},  # model revision, quantization and serving environment, when known
 }
 
 #: Token assumptions for the cost preview (input, output) per call.
@@ -98,10 +103,29 @@ def load_config(path: str | Path) -> dict:
     if "client" not in cfg:
         raise ValueError(f"{path} has no `client:` section")
     cfg = {**DEFAULTS, **cfg}
+    cfg["workers"] = resolve_workers(cfg["workers"], (cfg["tuner_kwargs"] or {}).get("n_jobs", 1))
+    if not isinstance(cfg["provenance"], dict):
+        raise ValueError(f"provenance in {path} must be a mapping")
     bad = sorted(set(cfg["arms"]) - set(ARMS))
     if bad:
         raise ValueError(f"unknown arms {bad}; choose from {list(ARMS)}")
+    validate_revision_options(cfg)
     return cfg
+
+
+def validate_revision_options(cfg: dict) -> None:
+    if not isinstance(cfg.get("pipeline", False), bool):
+        raise ValueError("pipeline must be a boolean")
+    memory = cfg["revise_memory"]
+    if isinstance(memory, bool) or not isinstance(memory, int) or memory < 0:
+        raise ValueError("revise_memory must be a non-negative integer")
+    if memory and any(arm not in ("full", "tune_score") for arm in cfg["arms"]):
+        raise ValueError("revise_memory is supported only for tuned revision arms (full, tune_score)")
+    mode = cfg.get("edit_mode", "full")
+    if mode not in ("full", "targeted"):
+        raise ValueError("edit_mode must be 'full' or 'targeted'")
+    if mode == "targeted" and any(arm != "full" for arm in cfg["arms"]):
+        raise ValueError("targeted edit_mode is supported only for the full arm")
 
 
 def start_dir_for(cfg: dict, game: str) -> Path | None:
@@ -118,8 +142,14 @@ def _price(client) -> tuple[float, float] | None:
     """USD per MTok (input, output) of the underlying client; (0, 0) for local ones, None if unknown."""
     inner = getattr(client, "inner", client)
     kind = getattr(inner, "kind", None)
-    if kind == "ollama" or type(inner).__name__ == "FakeClient":
+    if kind == "ollama" or type(inner).__name__ == "FakeClient" or (
+        kind == "openai_compat" and getattr(inner, "is_paid", True) is False
+    ):
         return (0.0, 0.0)
+    input_price = getattr(inner, "input_price_per_million", None)
+    output_price = getattr(inner, "output_price_per_million", None)
+    if input_price is not None and output_price is not None:
+        return (input_price, output_price)
     model = getattr(inner, "model", None)
     return price_for(model) if model else None
 
@@ -285,7 +315,15 @@ def run_chains(client, cfg: dict, starts: dict, out: Path) -> dict[str, dict[str
     main = MainThreadExecutor()
     results: dict[str, dict[str, list]] = {g: {a: [] for a in cfg["arms"]} for g in starts}
 
-    with ProcessPoolExecutor(max_workers=max(1, cfg["workers"])) as procs:
+    tuning_chains = sum(
+        tuned.valid and ARMS[arm].tune
+        for recs in starts.values()
+        for tuned, untuned in recs
+        for arm in cfg["arms"]
+    )
+    useful_jobs = min(max(1, cfg["llm_workers"]), tuning_chains) * cfg["seeds"]
+    workers = resolve_workers(cfg.get("workers"), (cfg["tuner_kwargs"] or {}).get("n_jobs", 1))
+    with ProcessPoolExecutor(max_workers=min(workers, max(1, useful_jobs))) as procs:
 
         def tune(game: str, path: str, tc: TuneConfig) -> Tuned:
             futs = [procs.submit(_tune_job, j) for j in tune_jobs(game, path, tc)]
@@ -314,6 +352,8 @@ def run_chains(client, cfg: dict, starts: dict, out: Path) -> dict[str, dict[str
                 k_leaks=cfg["k_leaks"],
                 max_tokens_generate=cfg["max_tokens"],
                 max_tokens_revise=cfg["max_tokens_revise"],
+                revise_memory=cfg["revise_memory"],
+                edit_mode=cfg.get("edit_mode", "full"),
             )
             print(
                 f"  {game} {arm} start {i:03d}: {res.stopped}, best norm {res.best.normalized:.4f} "
@@ -424,6 +464,10 @@ def render_md(meta: dict, e1: dict, decision: dict, arms: dict, refs: dict, cfg:
         "",
         f"LLM calls this run: {meta['llm_calls']} ({meta['llm_calls_uncached']} uncached), new spend ${meta['llm_cost_usd']:.4f}.",
         "",
+    ]
+    if cfg.get("provenance"):
+        lines += ["## Model and server provenance", "", "```json", json.dumps(cfg["provenance"], indent=2), "```", ""]
+    lines += [
         "## Round 0 (E1 gap table)",
         "",
         "Normalized exploitability (uniform random = 1), median [IQR] over valid starts. θ* is the best over seeds.",
@@ -444,7 +488,8 @@ def render_md(meta: dict, e1: dict, decision: dict, arms: dict, refs: dict, cfg:
             "",
             "Best-so-far normalized exploitability, median [IQR] over starts (a chain that stopped early keeps its "
             "last value). Tuning arms start from the tuned start program (θ*), no-tune arms from its init θ. "
-            "improved = final < round 0. valid rev = valid revisions / revisions asked. Cost counts uncached calls.",
+            "improved = final < round 0. valid rev = valid revision rounds / recorded revision rounds, "
+            "including rounds skipped when no target leak is available. Cost counts uncached calls.",
             "",
         ]
         for g, by_arm in arms.items():
@@ -479,22 +524,29 @@ def _jsonable(x):
 def run_experiment(cfg: dict, client, out_dir: str | Path) -> dict:
     """Run with an already-built client (after the preview/confirmation); write the report and return it."""
     cfg = {**DEFAULTS, **cfg}
+    cfg["workers"] = resolve_workers(cfg["workers"], (cfg["tuner_kwargs"] or {}).get("n_jobs", 1))
+    validate_revision_options(cfg)
+    if cfg["pipeline"] and not cfg.get("start_programs_dir"):
+        validate_pipeline_client(cfg, client)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
 
-    gens: dict[str, list[GenResult]] = {}
-    for game in cfg["games"]:
-        dest = out / game / "starts"
-        if start_dir_for(cfg, game) is not None:
-            print(f"loading {cfg['n_starts']} start programs for {game} from {start_dir_for(cfg, game)}", flush=True)
-            gens[game] = load_starts(cfg, game, dest)
-        else:
-            print(f"generating {cfg['n_starts']} start programs for {game}", flush=True)
-            gens[game] = generate_many(client, game, cfg["n_starts"], dest, cfg["llm_workers"], cfg["max_attempts"], cfg["max_tokens"])
-        print(f"  {game}: {sum(g.valid for g in gens[game])}/{len(gens[game])} valid", flush=True)
-
-    runs = tune_all(gens, cfg)  # round 0, exactly as E1 tunes
+    if cfg["pipeline"] and not cfg.get("start_programs_dir"):
+        destinations = {game: out / game / "starts" for game in cfg["games"]}
+        gens, runs = generate_and_tune(client, cfg, destinations, cfg["n_starts"], cfg["max_tokens"])
+    else:
+        gens: dict[str, list[GenResult]] = {}
+        for game in cfg["games"]:
+            dest = out / game / "starts"
+            if start_dir_for(cfg, game) is not None:
+                print(f"loading {cfg['n_starts']} start programs for {game} from {start_dir_for(cfg, game)}", flush=True)
+                gens[game] = load_starts(cfg, game, dest)
+            else:
+                print(f"generating {cfg['n_starts']} start programs for {game}", flush=True)
+                gens[game] = generate_many(client, game, cfg["n_starts"], dest, cfg["llm_workers"], cfg["max_attempts"], cfg["max_tokens"])
+            print(f"  {game}: {sum(g.valid for g in gens[game])}/{len(gens[game])} valid", flush=True)
+        runs = tune_all(gens, cfg)
     e1 = {g: aggregate_game(g, rs, runs) for g, rs in gens.items()}
     decision = go_no_go(e1)
     starts = {

@@ -1,0 +1,18 @@
+schema_version: 1
+name: targeted_edits
+games: [leduc]
+common:
+  n_starts: 8
+  rounds: 5
+  patience: 6
+  budget: 3000
+  seeds: 2
+  tuner: cma
+  tuner_kwargs: {n_jobs: 1}
+  max_attempts: 3
+  k_leaks: 8
+# Keep memory identical in both stages; change both values only when a prior
+# memory comparison justifies adopting memory for this scientific protocol.
+baseline: {arms: [full, tune_score], revise_memory: 0, edit_mode: full}
+variant: {arms: [full], revise_memory: 0, edit_mode: targeted}
+comparison: {baseline_arm: full, variant_arm: full}

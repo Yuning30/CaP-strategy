@@ -11,9 +11,11 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import tempfile
 import threading
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +26,30 @@ def _message_dict(m: Message | dict) -> dict:
     if isinstance(m, dict):
         return {"role": m["role"], "content": m["content"]}
     return {"role": m.role, "content": m.content}
+
+
+@dataclasses.dataclass
+class SharedSpendBudget:
+    """Spawn-safe accounting shared by independently constructed clients.
+
+    Pass this object in a process initializer, using the same multiprocessing
+    context that creates the pool. It contains accounting state only, never a
+    client, credentials, or request data.
+    """
+
+    spent: object
+    cap: object
+    lock: object
+    accounting_failed: object
+
+    @classmethod
+    def create(cls, context, *, spent_usd: float = 0.0, max_cost_usd: float | None = None):
+        return cls(
+            context.Value("d", spent_usd, lock=False),
+            context.Value("d", math.nan if max_cost_usd is None else max_cost_usd, lock=False),
+            context.RLock(),
+            context.Value("b", False, lock=False),
+        )
 
 
 class CachedClient(LLMClient):
@@ -41,12 +67,63 @@ class CachedClient(LLMClient):
         self.cache_dir = Path(cache_dir)
         self.log_path = Path(log_path) if log_path is not None else None
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        # Hard spend cap for this client instance. Only uncached calls cost
-        # money; calls already in flight on other threads can overshoot it by
-        # at most their own cost.
+        # Accounted-spend threshold: requests already in flight can cross it.
+        # Sharing a budget extends the same rule across processes.
+        self._shared_budget: SharedSpendBudget | None = None
+        self._api_limiter = None
+        self._accounting_failed = False
         self.max_cost_usd = max_cost_usd
         self.spent_usd = 0.0
         self._spend_lock = threading.Lock()
+
+    @property
+    def spent_usd(self) -> float:
+        if self._shared_budget is None:
+            return self._spent_usd
+        with self._shared_budget.lock:
+            return self._shared_budget.spent.value
+
+    @spent_usd.setter
+    def spent_usd(self, value: float) -> None:
+        if self._shared_budget is None:
+            self._spent_usd = value
+        else:
+            with self._shared_budget.lock:
+                self._shared_budget.spent.value = value
+
+    @property
+    def max_cost_usd(self) -> float | None:
+        if self._shared_budget is None:
+            return self._max_cost_usd
+        with self._shared_budget.lock:
+            value = self._shared_budget.cap.value
+        return None if math.isnan(value) else value
+
+    @max_cost_usd.setter
+    def max_cost_usd(self, value: float | None) -> None:
+        if self._shared_budget is None:
+            self._max_cost_usd = value
+        else:
+            with self._shared_budget.lock:
+                self._shared_budget.cap.value = math.nan if value is None else value
+
+    def bind_shared_execution(self, budget: SharedSpendBudget, api_limiter=None) -> None:
+        """Adopt shared accounting and an optional process-safe API semaphore.
+
+        Create the budget with the parent's existing spend and cap, then bind
+        parent and fresh child clients before dispatch. Binding never adds or
+        resets spend. The properties remain live across processes and stages.
+        """
+        failed = self._accounting_failed
+        if self._shared_budget is not None:
+            with self._shared_budget.lock:
+                failed = failed or self._shared_budget.accounting_failed.value
+        self._shared_budget = budget
+        self._spend_lock = budget.lock
+        self._api_limiter = api_limiter
+        if failed:
+            with budget.lock:
+                budget.accounting_failed.value = True
 
     def cache_key(self, system: str, messages: list[Message], max_tokens: int, sample_index: int) -> str:
         fields_fn = getattr(self.inner, "cache_key_fields", None)
@@ -75,24 +152,37 @@ class CachedClient(LLMClient):
         path = self._path(key)
         response = self._load(path)
         if response is None:
-            with self._spend_lock:
-                if self.max_cost_usd is not None and self.spent_usd >= self.max_cost_usd:
-                    raise SpendCapError(
-                        f"spend cap reached: ${self.spent_usd:.4f} of ${self.max_cost_usd:.2f}; no further paid calls"
-                    )
-            try:
-                response = self.inner.generate(system, messages, max_tokens=max_tokens)
-            except LLMError as e:
-                # A failed call can still be billed; count it and log it, but
-                # never cache it, so a rerun asks again.
-                if e.response is not None:
+            with self._api_limiter if self._api_limiter is not None else nullcontext():
+                # Another worker may have populated this key while we waited.
+                response = self._load(path)
+                if response is None:
                     with self._spend_lock:
-                        self.spent_usd += e.response.cost_usd or 0.0
-                    self._log(e.response, key, error=str(e))
-                raise
-            with self._spend_lock:
-                self.spent_usd += response.cost_usd or 0.0
-            self._store(path, response)
+                        failed = self._accounting_failed or (
+                            self._shared_budget is not None and self._shared_budget.accounting_failed.value
+                        )
+                        if failed:
+                            raise SpendCapError("accounting unavailable after a prior call; no further uncached calls")
+                        if self.max_cost_usd is not None and self.spent_usd >= self.max_cost_usd:
+                            raise SpendCapError(
+                                f"spend cap reached: ${self.spent_usd:.4f} of ${self.max_cost_usd:.2f}; no further paid calls"
+                            )
+                    try:
+                        response = self.inner.generate(system, messages, max_tokens=max_tokens)
+                    except LLMError as e:
+                        # Failed calls can be billed. Account before releasing
+                        # the API slot so its next waiter sees the updated cap.
+                        if e.response is not None:
+                            with self._spend_lock:
+                                self.spent_usd += e.response.cost_usd or 0.0
+                                if e.response.raw.get("accounting_error"):
+                                    self._accounting_failed = True
+                                    if self._shared_budget is not None:
+                                        self._shared_budget.accounting_failed.value = True
+                            self._log(e.response, key, error=str(e))
+                        raise
+                    with self._spend_lock:
+                        self.spent_usd += response.cost_usd or 0.0
+                    self._store(path, response)
         self._log(response, key)
         return response
 
@@ -138,5 +228,6 @@ class CachedClient(LLMClient):
         if error is not None:
             line["error"] = error
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.log_path.open("a") as f:
-            f.write(json.dumps(line) + "\n")
+        with self._spend_lock:
+            with self.log_path.open("a") as f:
+                f.write(json.dumps(line) + "\n")

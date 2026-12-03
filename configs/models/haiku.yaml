@@ -1,0 +1,19 @@
+# Keeps the existing repository Haiku model ID and adaptive/high-effort settings.
+# API credentials come from ANTHROPIC_API_KEY; no paid calls during preparation.
+schema_version: 1
+label: claude-haiku-5-5
+client:
+  client: anthropic
+  model: claude-haiku-5-5
+  effort: high
+  max_cost_usd: 1.25
+generation:
+  max_tokens: 16000
+  max_tokens_revise: 32000
+execution:
+  workers: 127
+  llm_workers: 2
+metadata:
+  family: Claude Haiku
+  thinking: adaptive
+  effort: high

@@ -1,0 +1,36 @@
+# Requires the matching checked local server; this profile does not start it.
+# Local cache identity intentionally matches the pinned Task 0/2 server settings.
+schema_version: 1
+label: qwen3.5-27b-fp8-local
+client:
+  client: openai_compat
+  base_url: http://127.0.0.1:8000/v1
+  model: Qwen/Qwen3.5-27B-FP8
+  api_key_env: VLLM_API_KEY
+  paid: false
+  max_cost_usd: 0.01
+  name: vllm:Qwen/Qwen3.5-27B-FP8:5e3f3b662c23dc6f
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+generation:
+  max_tokens: 16000
+  max_tokens_revise: 16000
+execution:
+  workers: 127
+  llm_workers: 2
+metadata:
+  family: Qwen3.5
+  parameters_b: 27
+  model_revision: 97f5941bf617e31c5e237364a8602ce3f03a551a
+  quantization: FP8 block128 weights, Marlin W8A16 on Ampere
+  server: vllm
+  server_version: 0.19.0
+  max_model_len: 32768
+  max_num_seqs: 2
+  thinking: false
+  server_evidence: results/task2/local_server/readiness.json
+  server_evidence_note: Historical checked setup; verify a matching live server before execution.
