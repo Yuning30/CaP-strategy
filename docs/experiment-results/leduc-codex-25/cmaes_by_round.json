@@ -1,0 +1,236 @@
+[
+  {
+    "round": 0,
+    "n_paired": 8,
+    "accepted": 8,
+    "median_before": 0.3322447678787428,
+    "median_after": 0.10125600208153909,
+    "median_relative_gain": 0.6902220051075131,
+    "median_retained": 0.10125600208153909
+  },
+  {
+    "round": 1,
+    "n_paired": 8,
+    "accepted": 8,
+    "median_before": 0.3014824707798563,
+    "median_after": 0.07260030633883814,
+    "median_relative_gain": 0.7618253160169957,
+    "median_retained": 0.07260030633883814
+  },
+  {
+    "round": 2,
+    "n_paired": 8,
+    "accepted": 5,
+    "median_before": 0.18867574813345733,
+    "median_after": 0.0673199082663453,
+    "median_relative_gain": 0.6762642760380257,
+    "median_retained": 0.05924560581814398
+  },
+  {
+    "round": 3,
+    "n_paired": 8,
+    "accepted": 3,
+    "median_before": 0.1269678704277889,
+    "median_after": 0.07463497873491692,
+    "median_relative_gain": 0.42884788922737777,
+    "median_retained": 0.05687449815582954
+  },
+  {
+    "round": 4,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.15401414438192265,
+    "median_after": 0.06852742822927294,
+    "median_relative_gain": 0.5772320039515233,
+    "median_retained": 0.05687449815582954
+  },
+  {
+    "round": 5,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.23512977931581736,
+    "median_after": 0.07261608867709632,
+    "median_relative_gain": 0.65623177923177,
+    "median_retained": 0.05687449815582954
+  },
+  {
+    "round": 6,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.16190174085176426,
+    "median_after": 0.0856794058574055,
+    "median_relative_gain": 0.3809131177202243,
+    "median_retained": 0.05687449815582954
+  },
+  {
+    "round": 7,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.12480310026713543,
+    "median_after": 0.07105843167175915,
+    "median_relative_gain": 0.47101751692884336,
+    "median_retained": 0.05687449815582954
+  },
+  {
+    "round": 8,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.11722553704070865,
+    "median_after": 0.06858146597999293,
+    "median_relative_gain": 0.38446031803998076,
+    "median_retained": 0.05687449815582954
+  },
+  {
+    "round": 9,
+    "n_paired": 8,
+    "accepted": 2,
+    "median_before": 0.10477464754725745,
+    "median_after": 0.0695920004181673,
+    "median_relative_gain": 0.23195399452422633,
+    "median_retained": 0.056088787789102056
+  },
+  {
+    "round": 10,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.14452264661888098,
+    "median_after": 0.07266417595014497,
+    "median_relative_gain": 0.42666878770049227,
+    "median_retained": 0.055968386568760665
+  },
+  {
+    "round": 11,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.08690259691887556,
+    "median_after": 0.06431620491335047,
+    "median_relative_gain": 0.19188826151826954,
+    "median_retained": 0.05448656543613482
+  },
+  {
+    "round": 12,
+    "n_paired": 8,
+    "accepted": 3,
+    "median_before": 0.14038973663154486,
+    "median_after": 0.07428840057766564,
+    "median_relative_gain": 0.47089478951211156,
+    "median_retained": 0.0528209516743455
+  },
+  {
+    "round": 13,
+    "n_paired": 8,
+    "accepted": 2,
+    "median_before": 0.08237531349843873,
+    "median_after": 0.07741549885333532,
+    "median_relative_gain": 0.11887361814176933,
+    "median_retained": 0.05178608643446071
+  },
+  {
+    "round": 14,
+    "n_paired": 8,
+    "accepted": 2,
+    "median_before": 0.12286250773593113,
+    "median_after": 0.06796805916832452,
+    "median_relative_gain": 0.4572790718364363,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 15,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.11798027992491608,
+    "median_after": 0.06902396064636868,
+    "median_relative_gain": 0.32464577693840363,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 16,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.08194062398091725,
+    "median_after": 0.06584509731682353,
+    "median_relative_gain": 0.07418598968548223,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 17,
+    "n_paired": 8,
+    "accepted": 1,
+    "median_before": 0.08471053644361977,
+    "median_after": 0.0670726615362433,
+    "median_relative_gain": 0.19299026939596453,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 18,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.10261926963577578,
+    "median_after": 0.06945807395420178,
+    "median_relative_gain": 0.2171953184406054,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 19,
+    "n_paired": 8,
+    "accepted": 2,
+    "median_before": 0.1088667844954628,
+    "median_after": 0.06751934957901953,
+    "median_relative_gain": 0.20351410817285487,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 20,
+    "n_paired": 8,
+    "accepted": 2,
+    "median_before": 0.10248350497536707,
+    "median_after": 0.07826240421748144,
+    "median_relative_gain": 0.19173553677229815,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 21,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.09719441359864822,
+    "median_after": 0.08016637813063998,
+    "median_relative_gain": 0.2627866090546983,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 22,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.13172753829704317,
+    "median_after": 0.07845065753311448,
+    "median_relative_gain": 0.296690584585054,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 23,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.08506477617899433,
+    "median_after": 0.07797522066712059,
+    "median_relative_gain": 0.08041021409256577,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 24,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.08277261069641044,
+    "median_after": 0.0693385009272543,
+    "median_relative_gain": 0.08444669983430436,
+    "median_retained": 0.050989019245659
+  },
+  {
+    "round": 25,
+    "n_paired": 8,
+    "accepted": 0,
+    "median_before": 0.09915592326312653,
+    "median_after": 0.07203134075395592,
+    "median_relative_gain": 0.11379103137941743,
+    "median_retained": 0.050989019245659
+  }
+]

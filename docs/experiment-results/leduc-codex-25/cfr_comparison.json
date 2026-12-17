@@ -1,0 +1,472 @@
+{
+  "summary": {
+    "model": "gpt-6.2-sol",
+    "reasoning_effort": "low",
+    "n_starts_planned": 8,
+    "n_starts_valid": 8,
+    "n_outer_chains": 8,
+    "rounds_planned_per_chain": 25,
+    "revision_rounds_completed": 200,
+    "valid_revisions": 200,
+    "accepted_revisions": 37,
+    "llm_calls": 210,
+    "llm_calls_uncached": 162,
+    "successful_tuning_runs": 416,
+    "tuning_evaluations": 1248000,
+    "elapsed_seconds": 4559.167,
+    "reference": {
+      "method": "OpenSpiel CFR+ average policy",
+      "iterations": 1000,
+      "normalized_exploitability": 0.0001083377200893204
+    },
+    "medians": {
+      "generated": {
+        "normalized_exploitability": 0.3322447678787428,
+        "vs_cfr_plus_chips_per_hand": -0.10105096886785733
+      },
+      "tuned_start": {
+        "normalized_exploitability": 0.10125600208153909,
+        "vs_cfr_plus_chips_per_hand": -0.07383775434923454
+      },
+      "final": {
+        "normalized_exploitability": 0.050989019245659,
+        "vs_cfr_plus_chips_per_hand": -0.029420196176851265
+      }
+    },
+    "best_final": {
+      "start_index": 2,
+      "best_round": 20,
+      "stopped": "rounds",
+      "accepted_revisions": 6,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_002.py",
+        "program_sha256": "ea2ae05621c114995441e7c662a5fd1b578f89a03e5069aabe726401558ff701",
+        "n_params": 21,
+        "lines": 164,
+        "normalized_exploitability": 0.32240832323512986,
+        "raw_exploitability_chips_per_hand": 0.7652719783456068,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.19406692367874068,
+          "seat_1": -0.005539580391149546,
+          "seat_average": -0.09980325203494511
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_002/round_00.py",
+        "program_sha256": "ea2ae05621c114995441e7c662a5fd1b578f89a03e5069aabe726401558ff701",
+        "n_params": 21,
+        "lines": 164,
+        "normalized_exploitability": 0.07345925353984478,
+        "raw_exploitability_chips_per_hand": 0.17436370041610377,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.15156641987946295,
+          "seat_1": 0.034926060190770436,
+          "seat_average": -0.05832017984434626
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_002/round_20.py",
+        "program_sha256": "1018cba4ae33fc8e29985ba8d040c363361bfc9312b5bd881f4d0a304007e8ee",
+        "n_params": 68,
+        "lines": 366,
+        "normalized_exploitability": 0.04392555392273787,
+        "raw_exploitability_chips_per_hand": 0.10426218285272086,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.09766618973489433,
+          "seat_1": 0.06991064847307987,
+          "seat_average": -0.013877770630907227
+        }
+      }
+    },
+    "representation_review_flags": []
+  },
+  "starts": [
+    {
+      "start_index": 0,
+      "best_round": 20,
+      "stopped": "rounds",
+      "accepted_revisions": 6,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_000.py",
+        "program_sha256": "f000f3d9f52275f9e1f4814972a04b429c3d15f271c1ad2b290bf100cd159580",
+        "n_params": 18,
+        "lines": 169,
+        "normalized_exploitability": 0.5976593034705073,
+        "raw_exploitability_chips_per_hand": 1.4186107633765235,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.24540268542127572,
+          "seat_1": -0.048403812988375094,
+          "seat_average": -0.1469032492048254
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_000/round_00.py",
+        "program_sha256": "f000f3d9f52275f9e1f4814972a04b429c3d15f271c1ad2b290bf100cd159580",
+        "n_params": 18,
+        "lines": 169,
+        "normalized_exploitability": 0.09915216566811001,
+        "raw_exploitability_chips_per_hand": 0.23534868212055554,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.21895532991361877,
+          "seat_1": -0.0006122532709705863,
+          "seat_average": -0.10978379159229468
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_000/round_20.py",
+        "program_sha256": "39c4cd30a20ed31783bb5213ee8eff1389d4fc095b0a7ff8b0755e7981fdfad8",
+        "n_params": 53,
+        "lines": 336,
+        "normalized_exploitability": 0.05951269244599141,
+        "raw_exploitability_chips_per_hand": 0.14125998804194348,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.11754087350788234,
+          "seat_1": 0.06116494585364696,
+          "seat_average": -0.02818796382711769
+        }
+      }
+    },
+    {
+      "start_index": 1,
+      "best_round": 3,
+      "stopped": "rounds",
+      "accepted_revisions": 2,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_001.py",
+        "program_sha256": "4f044bb3db1d17a39bbfaeb51ef6c1c3a1ee8322360da20af036557eeceecda9",
+        "n_params": 26,
+        "lines": 178,
+        "normalized_exploitability": 0.19622814841812192,
+        "raw_exploitability_chips_per_hand": 0.46576931339801436,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.20856885322246924,
+          "seat_1": 0.003971481820930156,
+          "seat_average": -0.10229868570076954
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_001/round_00.py",
+        "program_sha256": "4f044bb3db1d17a39bbfaeb51ef6c1c3a1ee8322360da20af036557eeceecda9",
+        "n_params": 26,
+        "lines": 178,
+        "normalized_exploitability": 0.0703269080513434,
+        "raw_exploitability_chips_per_hand": 0.16692873036075812,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.1519819260175569,
+          "seat_1": 0.04368500167987904,
+          "seat_average": -0.05414846216883892
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_001/round_03.py",
+        "program_sha256": "b96f548c21dff0912434e8560b5c56db8ebb9d6e51c4fdb56378e7b0d49feb7f",
+        "n_params": 39,
+        "lines": 297,
+        "normalized_exploitability": 0.05241282364451865,
+        "raw_exploitability_chips_per_hand": 0.12440766056733663,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.1022567666388485,
+          "seat_1": 0.060233180547883625,
+          "seat_average": -0.021011793045482438
+        }
+      }
+    },
+    {
+      "start_index": 2,
+      "best_round": 20,
+      "stopped": "rounds",
+      "accepted_revisions": 6,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_002.py",
+        "program_sha256": "ea2ae05621c114995441e7c662a5fd1b578f89a03e5069aabe726401558ff701",
+        "n_params": 21,
+        "lines": 164,
+        "normalized_exploitability": 0.32240832323512986,
+        "raw_exploitability_chips_per_hand": 0.7652719783456068,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.19406692367874068,
+          "seat_1": -0.005539580391149546,
+          "seat_average": -0.09980325203494511
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_002/round_00.py",
+        "program_sha256": "ea2ae05621c114995441e7c662a5fd1b578f89a03e5069aabe726401558ff701",
+        "n_params": 21,
+        "lines": 164,
+        "normalized_exploitability": 0.07345925353984478,
+        "raw_exploitability_chips_per_hand": 0.17436370041610377,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.15156641987946295,
+          "seat_1": 0.034926060190770436,
+          "seat_average": -0.05832017984434626
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_002/round_20.py",
+        "program_sha256": "1018cba4ae33fc8e29985ba8d040c363361bfc9312b5bd881f4d0a304007e8ee",
+        "n_params": 68,
+        "lines": 366,
+        "normalized_exploitability": 0.04392555392273787,
+        "raw_exploitability_chips_per_hand": 0.10426218285272086,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.09766618973489433,
+          "seat_1": 0.06991064847307987,
+          "seat_average": -0.013877770630907227
+        }
+      }
+    },
+    {
+      "start_index": 3,
+      "best_round": 12,
+      "stopped": "rounds",
+      "accepted_revisions": 3,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_003.py",
+        "program_sha256": "1ae9ac5d5975bdcf039acd6e41363fe67db31d395bffa3a2f4b9ad93ee3e20d5",
+        "n_params": 17,
+        "lines": 210,
+        "normalized_exploitability": 0.40528703446986264,
+        "raw_exploitability_chips_per_hand": 0.9619938082069378,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.17830546742314313,
+          "seat_1": 0.01754649731992669,
+          "seat_average": -0.08037948505160822
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_003/round_00.py",
+        "program_sha256": "1ae9ac5d5975bdcf039acd6e41363fe67db31d395bffa3a2f4b9ad93ee3e20d5",
+        "n_params": 17,
+        "lines": 210,
+        "normalized_exploitability": 0.12931655453886157,
+        "raw_exploitability_chips_per_hand": 0.3069472107040478,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.15224415219236087,
+          "seat_1": 0.0028901329014109217,
+          "seat_average": -0.07467700964547497
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_003/round_12.py",
+        "program_sha256": "c938913ee7c2961bec42f1b45f07c9d841ad852614a47d4cc390449de7c3ec95",
+        "n_params": 50,
+        "lines": 302,
+        "normalized_exploitability": 0.046227817541302264,
+        "raw_exploitability_chips_per_hand": 0.10972686135845217,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.10636732772586927,
+          "seat_1": 0.045062470672699584,
+          "seat_average": -0.03065242852658484
+        }
+      }
+    },
+    {
+      "start_index": 4,
+      "best_round": 16,
+      "stopped": "rounds",
+      "accepted_revisions": 4,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_004.py",
+        "program_sha256": "cff0d26c74c3cb4d1b8846c3fc86cfa2325e3d1f0a0b694fe0cc5f7c6cd6394f",
+        "n_params": 21,
+        "lines": 224,
+        "normalized_exploitability": 0.3420812125223558,
+        "raw_exploitability_chips_per_hand": 0.8119677669454249,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.1955360619271148,
+          "seat_1": -0.04426019965352812,
+          "seat_average": -0.11989813079032147
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_004/round_00.py",
+        "program_sha256": "cff0d26c74c3cb4d1b8846c3fc86cfa2325e3d1f0a0b694fe0cc5f7c6cd6394f",
+        "n_params": 21,
+        "lines": 224,
+        "normalized_exploitability": 0.10278924399556022,
+        "raw_exploitability_chips_per_hand": 0.24398169165057276,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.15080263469532798,
+          "seat_1": 0.004805636589339746,
+          "seat_average": -0.07299849905299412
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_004/round_16.py",
+        "program_sha256": "751e6b4d4de38072fcf27003a1f901032700ee374c557d2df87ffe5f27814e65",
+        "n_params": 71,
+        "lines": 365,
+        "normalized_exploitability": 0.07043960506378157,
+        "raw_exploitability_chips_per_hand": 0.16719622924167038,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.1084412993519118,
+          "seat_1": 0.0471338413836182,
+          "seat_average": -0.030653728984146797
+        }
+      }
+    },
+    {
+      "start_index": 5,
+      "best_round": 15,
+      "stopped": "rounds",
+      "accepted_revisions": 8,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_005.py",
+        "program_sha256": "b649d4ed683439af1efd088f3b8ec11a94290fd9d367569059d5c0762b6555e5",
+        "n_params": 21,
+        "lines": 202,
+        "normalized_exploitability": 0.24358898043147392,
+        "raw_exploitability_chips_per_hand": 0.5781855104963735,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.22347963908299162,
+          "seat_1": -0.026874746066731403,
+          "seat_average": -0.1251771925748615
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_005/round_00.py",
+        "program_sha256": "b649d4ed683439af1efd088f3b8ec11a94290fd9d367569059d5c0762b6555e5",
+        "n_params": 21,
+        "lines": 202,
+        "normalized_exploitability": 0.1101722520898731,
+        "raw_exploitability_chips_per_hand": 0.26150608169665707,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.20768113908963048,
+          "seat_1": -0.019128769899129594,
+          "seat_average": -0.11340495449438004
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_005/round_15.py",
+        "program_sha256": "eaaff2b49407a63ff8569f0f3877c426dcb1a978d8b7f89f8afd55669c1c6a03",
+        "n_params": 75,
+        "lines": 409,
+        "normalized_exploitability": 0.04830347371767774,
+        "raw_exploitability_chips_per_hand": 0.11465366192154341,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.10727349363403027,
+          "seat_1": 0.0635130874710001,
+          "seat_average": -0.021880203081515087
+        }
+      }
+    },
+    {
+      "start_index": 6,
+      "best_round": 19,
+      "stopped": "rounds",
+      "accepted_revisions": 6,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_006.py",
+        "program_sha256": "2f020629e3e2ce5a0b1926482c79ae4f2b7caa40dcbf28350b03c799e45d34b8",
+        "n_params": 17,
+        "lines": 168,
+        "normalized_exploitability": 0.5277734018755604,
+        "raw_exploitability_chips_per_hand": 1.25272881084074,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.19295298841903794,
+          "seat_1": 0.006621396956757453,
+          "seat_average": -0.09316579573114024
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_006/round_00.py",
+        "program_sha256": "2f020629e3e2ce5a0b1926482c79ae4f2b7caa40dcbf28350b03c799e45d34b8",
+        "n_params": 17,
+        "lines": 168,
+        "normalized_exploitability": 0.1021201839573343,
+        "raw_exploitability_chips_per_hand": 0.2423936033098393,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.17504304469501078,
+          "seat_1": -0.0015934671410902101,
+          "seat_average": -0.0883182559180505
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_006/round_19.py",
+        "program_sha256": "d8135feb94adde20785c768827b2348407669fd842750d5c4b03df6607f9aebb",
+        "n_params": 69,
+        "lines": 464,
+        "normalized_exploitability": 0.06174335668042473,
+        "raw_exploitability_chips_per_hand": 0.14655471745395257,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.12170926103374136,
+          "seat_1": 0.04319351250695069,
+          "seat_average": -0.03925787426339533
+        }
+      }
+    },
+    {
+      "start_index": 7,
+      "best_round": 2,
+      "stopped": "rounds",
+      "accepted_revisions": 2,
+      "generated": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/starts/sample_007.py",
+        "program_sha256": "15eaa59fc13af359f7e94a0a7a84c5d04d949d209ea15a89665ddd9d4cc93258",
+        "n_params": 21,
+        "lines": 161,
+        "normalized_exploitability": 0.30768750795286165,
+        "raw_exploitability_chips_per_hand": 0.7303304876270007,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.18598344331804628,
+          "seat_1": -0.011598588764641593,
+          "seat_average": -0.09879101604134394
+        }
+      },
+      "tuned_start": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_007/round_00.py",
+        "program_sha256": "15eaa59fc13af359f7e94a0a7a84c5d04d949d209ea15a89665ddd9d4cc93258",
+        "n_params": 21,
+        "lines": 161,
+        "normalized_exploitability": 0.10039182020574387,
+        "raw_exploitability_chips_per_hand": 0.2382911399050226,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.1171975928390554,
+          "seat_1": 0.00237581950737048,
+          "seat_average": -0.05741088666584246
+        }
+      },
+      "final": {
+        "program_path": "results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/leduc/full/start_007/round_02.py",
+        "program_sha256": "ee902e5eb147f7bdfbef24b8ebb4eed6704b5e1cf080b892f5c70eca1e9977f5",
+        "n_params": 39,
+        "lines": 233,
+        "normalized_exploitability": 0.04956521484679934,
+        "raw_exploitability_chips_per_hand": 0.11764854468497231,
+        "repaired_infostates": 0,
+        "vs_cfr_plus_chips_per_hand": {
+          "seat_0": -0.12549070179623487,
+          "seat_1": 0.05096784179330155,
+          "seat_average": -0.03726143000146666
+        }
+      }
+    }
+  ]
+}

@@ -17,6 +17,208 @@ Simple policies (raw): always call/check 1.467, always raise 2.367, fold to any 
 
 ---
 
+## 2026-12-03 UTC · 25-round Leduc refinement with Codex GPT-6.2 Sol
+
+Extended the same eight starts with `--rounds 25 --patience 25`, using
+GPT-6.2 Sol at low reasoning effort through Codex CLI and the same prompt
+requiring explicit rules and prohibiting strategy tables and embedded solvers.
+Each candidate used two CMA-ES seeds at 3,000 evaluations per seed. The run
+reused 48 cached responses. All 47 previously valid start and revision records
+reproduced their source, tuned parameters, score, and acceptance exactly.
+The request that timed out in the five-round run succeeded on replay.
+
+All eight chains reached round 25. All 200 revisions were valid and compliant,
+37 were accepted, and six chains improved on their round-five strategies.
+The run took 76 minutes, with 210 Codex calls (162 uncached, zero call errors)
+and 416 tuning runs (1,248,000 evaluations). The implementation remained stable
+at `4e36a01f0eaf67d3ffb46882f68d2461d2fa0e7bba477ee1db5312eaf2def7cd`
+on base commit `fa9c6ad`. The full regression suite passed 529 tests.
+
+| Round | Median exploitability before CMA-ES | Median candidate after CMA-ES | Median retained strategy | Median paired reduction from tuning |
+|---|---|---|---|---|
+| 0 | 0.332245 | 0.101256 | 0.101256 | 69.0% |
+| 5 | 0.235130 | 0.072616 | 0.056874 | 65.6% |
+| 10 | 0.144523 | 0.072664 | 0.055968 | 42.7% |
+| 15 | 0.117980 | 0.069024 | 0.050989 | 32.5% |
+| 20 | 0.102484 | 0.078262 | 0.050989 | 19.2% |
+| 25 | 0.099156 | 0.072031 | 0.050989 | 11.4% |
+
+The median retained score improved 10.3% after round five and stayed flat
+from round 14 through 25. Against the same frozen 1,000-iteration CFR+ average
+policy, the median seat-averaged payoff improved from −0.073838 chips per
+hand for the tuned starts to −0.029420 for the finalists. Start 002, round 20,
+had the lowest exploitability (0.043926 normalized, 0.104262 chips per hand)
+and earned −0.013878 chips per hand against CFR+. Its explicit opponent-range
+updates and betting rules span 366 lines and use 68 tunable parameters.
+
+Published evidence includes the [per-round CMA-ES results](experiment-results/leduc-codex-25/cmaes_by_round.json),
+the [refinement and tuning chart](experiment-results/leduc-codex-25/leduc_refinement_and_cmaes_by_round.png),
+the [CFR+ matchups for all eight starts](experiment-results/leduc-codex-25/cfr_comparison.json),
+and the [run provenance](experiment-results/leduc-codex-25/provenance.json).
+The run used local Codex CLI and round-control changes on top of the recorded
+base commit. The program paths in the CFR+ results refer to the lab run.
+The [JUnit report](experiment-results/leduc-codex-25/pytest.xml) records a
+full-suite rerun with the same implementation and dependency fingerprints.
+All 529 tests passed, with one existing Python multiprocessing warning.
+
+`results/codex_leduc_readable_pipeline/leduc_r25.cobtm0us/` contains the exact
+config, prompt, execution manifest, runner report, programs, `cfr_comparison.json`,
+`cmaes_by_round.json`, and `leduc_refinement_and_cmaes_by_round.png`.
+
+## 2026-12-03 UTC · Multi-start Leduc pipeline with Codex GPT-6.2 Sol
+
+Ran `scripts/run_experiment.py` with the `codex_cli` backend, ChatGPT login,
+GPT-6.2 Sol at low reasoning effort, and the tested interpretability block
+on both generation and revision prompts. The block requires readable rules
+and prohibits lookup tables and embedded solvers. Configuration:
+`configs/exp_codex_leduc_readable.yaml`; exact executed config and prompt saved
+with the run. Base commit `fa9c6ad`, stable implementation
+`e6bd680eaba9d477ac8dabfacb1fdbd5556c705236eddb218e778c1ea9bfa630`.
+
+The Leduc `full` arm ran eight starts and five best-response-leak revision
+rounds per start, with two 3,000-evaluation CMA-ES seeds per valid candidate.
+All eight starts passed on their first attempt. Of 40 revision rounds, 39
+were valid, 39 were compliant, and 17 were accepted. One fifth-round CLI
+request timed out. All eight chains completed and improved on their tuned
+starting policies. The run made 49 Codex calls and completed
+94 tuning runs (282,000 evaluations)
+in 19.0 minutes.
+
+| Stage | Median normalized exploitability | Median payoff vs. fixed CFR+, chips per hand |
+|---|---:|---:|
+| Generated starts | 0.332245 | -0.101051 |
+| After initial tuning | 0.101256 | -0.073838 |
+| After outer loop | 0.056874 | -0.038204 |
+
+Payoffs are exact expectations with seats weighted equally against the frozen
+1,000-iteration OpenSpiel CFR+ average policy. The strongest finalist was
+start 007, round 2,
+with normalized exploitability 0.049565 and
+-0.037261 chips per hand against CFR+.
+It uses explicit rules for card removal, opponent ranges, and pot odds.
+A scan of the saved sources found no large fixed strategy literals or
+solver-like functions. The full regression suite passed 527 tests.
+
+Artifacts: `results/codex_leduc_readable_pipeline/leduc.jgar7uu1/` contains the runner report, sources,
+call logs, config, execution fingerprints, and `cfr_comparison.json`.
+
+## 2026-12-03 UTC · Parameter tuning for the readable GPT-6.2 Sol Leduc program
+
+The readable GPT-6.2 Sol source was held fixed while CMA-ES tuned its 24
+parameters. This matches Haiku E1: seeds 0–4, 3,000 evaluations per seed,
+`n_jobs: 1`, and a 0.05 repair threshold. All 15,000 evaluations completed
+in 29.3 s across five processes on the lab host.
+Current implementation `ebed503723916931fdbb2cd41803a1423a5e8fecdce9ca017d7527200fc55e8d`
+and dependency versions matched the generation and Haiku E1 records.
+
+| Program | Initial normalized exploitability | Best tuned | Median tuned | Initial vs. CFR+ | Tuned vs. CFR+ |
+|---|---:|---:|---:|---:|---:|
+| GPT-6.2 Sol readable sample | 0.26714260 | 0.08624658 | 0.08677244 | -0.12617182 | -0.06363463 |
+| Haiku best of 20, sample 018 | 0.24136984 | 0.10209011 | 0.11350163 | -0.18035474 | -0.06430080 |
+
+CFR+ payoff is net chips per hand averaged over both seats against the same
+frozen 1,000-iteration average policy. The readable program reduced its
+exploitability by 67.7%. All five seeds
+beat the saved Haiku best on exploitability. Seed 3 did best, with
+15.5% lower exploitability
+than Haiku sample 018. Both tuned policies needed zero repairs and lost
+about 0.064 chips per hand to the fixed CFR+ opponent.
+
+Artifacts: `results/codex_cli_gpt62sol_leduc_readable.rew66b9y/tuning_e1.isb8b3y1/` contains the execution record, all
+five full evaluation histories and `comparison.json`.
+
+## 2026-12-03 UTC · GPT-6.2 Sol Leduc with an interpretability requirement
+
+One Leduc sample with GPT-6.2 Sol at low reasoning effort, Codex CLI 0.173.0,
+and base commit `fa9c6ad`. The `e1-v2` prompt gained an experimental requirement
+for explicit, reusable rules with named parameters. It prohibited encoded or
+per-decision strategy tables, embedded solver outputs, and equilibrium
+solving to construct or play the policy. Game rules, file-format example, and
+exploitability objective were unchanged. The CFR+ opponent was byte-identical
+to the one used in the prior two samples, and the implementation and numerical
+dependencies matched `ebed503723916931fdbb2cd41803a1423a5e8fecdce9ca017d7527200fc55e8d`.
+
+The program passed the audit on attempt 1 with zero repairs across all six
+parameter settings. Generation took 61.0 s, and evaluation plus audit took
+1.03 s. It uses 24 named parameters and no strategy table.
+The code estimates possible opponent ranks from both betting rounds, computes
+showdown equity, and compares it with the cost of calling. Its raw
+exploitability was 0.634093 chips per hand. Against the fixed CFR+ opponent,
+it earned -0.208626 in seat 0 and -0.043718 in seat 1.
+
+| Sample | Params | Normalized exploitability | vs. CFR+ chips per hand, seat mean |
+|---|---:|---:|---:|
+| Original prompt, first sample | 142 | 0.00000430 | +0.00005128 |
+| Original prompt, second sample | 4 | 0.00042359 | +0.00005135 |
+| Interpretability requirement | 24 | 0.26714260 | -0.12617182 |
+
+All programs were scored at their generated parameter settings. The format
+constraint yielded explicit rules in this sample, with higher exploitability
+than the two table-based samples. This is a comparison of three individual
+generations.
+
+Artifacts: `results/codex_cli_gpt62sol_leduc_readable.rew66b9y/` contains the exact prompt, source,
+audit, frozen opponent policy, and `comparison.json`.
+
+## 2026-12-03 UTC · Second GPT-6.2 Sol Leduc sample
+
+A fresh GPT-6.2 Sol request at low reasoning effort with Codex CLI 0.173.0,
+base commit `fa9c6ad`, and stable implementation
+`ebed503723916931fdbb2cd41803a1423a5e8fecdce9ca017d7527200fc55e8d`.
+The `e1-v2` prompt and fixed 1,000-iteration CFR+ opponent were byte-identical
+to the first run. Each GPT program was evaluated at its generated parameters.
+Both passed the contract audit on attempt 1 with zero repairs. The second
+program took 80.6 s to generate and 0.36 s for initial evaluation
+and audit.
+
+| Sample | Params | Raw exploitability | Normalized exploitability | vs. CFR+ seat 0 | vs. CFR+ seat 1 | Seat mean |
+|---|---:|---:|---:|---:|---:|---:|
+| First | 142 | 0.00001020 | 0.00000430 | -0.08555035 | +0.08565291 | +0.00005128 |
+| Second | 4 | 0.00100544 | 0.00042359 | -0.08555015 | +0.08565284 | +0.00005135 |
+
+The second program stores 288 decision entries as base-36 strings, with
+four multipliers for raise and fold probabilities across the two betting
+rounds. It is another table-based policy despite exposing fewer parameters.
+The two samples had nearly identical seat-averaged payoffs against the frozen
+reference and different exact exploitability against their tailored best
+responses. These are two individual generations.
+
+Artifacts: `results/codex_cli_gpt62sol_leduc.1i_ba7nk/` contains prompts,
+generation logs, source, audit, frozen opponent policy and `comparison.json`.
+
+## 2026-12-03 UTC · GPT-6.2 Sol Leduc generation and CFR+ matchup
+
+One Leduc sample via Codex CLI 0.173.0, signed in with ChatGPT, using
+`gpt-6.2-sol` at low reasoning effort. The `e1-v2` prompt was byte-identical to
+that used in the previous GPT-6.1 Sol run. Base commit `fa9c6ad`, stable
+implementation `ebed503723916931fdbb2cd41803a1423a5e8fecdce9ca017d7527200fc55e8d`.
+Codex returned the program on attempt 1 in 182.6 s. It passed validation and
+compliance at init and five sampled settings with zero repairs. The combined
+initial evaluation and audit took 2.36 s. GPT programs use their generated
+parameter values. Haiku sample 018 uses its saved best tuned parameters.
+
+**Fixed opponent:** OpenSpiel's average CFR+ policy after 1,000 iterations,
+with normalized exploitability 0.00010834. Matchup payoffs are exact expected
+net chips per hand for the program, with both seats weighted equally.
+
+| Program | Contract audit | Normalized exploitability | vs. CFR+ seat 0 | vs. CFR+ seat 1 | Seat mean |
+|---|---|---:|---:|---:|---:|
+| GPT-6.2 Sol original | valid and compliant | 0.00000430 | -0.08555035 | +0.08565291 | +0.00005128 |
+| GPT-6.1 Sol original | 120 s audit timeout | 0.08843397 | -0.13944659 | +0.05117721 | -0.04413469 |
+| GPT-6.1 Sol speed retry | valid and compliant | 0.58835608 | -0.17862928 | -0.00285670 | -0.09074299 |
+| Haiku tuned sample 018 | valid and compliant | 0.10209011 | -0.17573079 | +0.04712918 | -0.06430080 |
+
+GPT-6.2 Sol's raw exploitability was 0.00001020 chips per hand, also verified
+by OpenSpiel's independent best-response calculation. Its 240-line policy
+uses 142 tunable probabilities and looks up actions by cards and betting
+history. The source describes its table as a CFR+ average strategy. The CLI
+log records no solver tool calls that establish the origin of the table.
+This is a one-sample result for a table representation. The earlier GPT-6.1
+Sol samples were generated with CLI 0.168.0.
+
+Artifacts: `results/codex_cli_gpt62sol_leduc.3iru2ni7/` holds the exact prompt,
+generation logs, source, audit, frozen CFR+ policy and `cfr_comparison.json`.
+
 ## 2026-10-23 UTC · Haiku E1 complete: GO; pause requested before Task 3
 
 **GO:** the median per-program relative parameter gap exceeds 30% in two of
